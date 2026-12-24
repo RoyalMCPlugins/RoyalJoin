@@ -2,14 +2,21 @@ package com.mystipixel.royaljoin;
 
 import com.mystipixel.royaljoin.util.Papi;
 import com.mystipixel.royaljoin.util.Text;
+import com.destroystokyo.paper.event.player.PlayerReadyArrowEvent;
+import io.papermc.paper.event.player.PlayerPickItemEvent;
 import org.bukkit.Bukkit;
-import org.bukkit.entity.Allay;
-import org.bukkit.entity.ItemFrame;
+import org.bukkit.entity.AbstractVillager;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Interaction;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Vehicle;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
@@ -30,6 +37,7 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 
 import java.util.Iterator;
 
@@ -86,6 +94,7 @@ public final class JoinListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         plugin.cooldowns().forget(event.getPlayer());   // keep the tracker bounded
+        items.forget(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
@@ -194,15 +203,117 @@ public final class JoinListener implements Listener {
         }
     }
 
-    // entity clicks don't fire PlayerInteractEvent; only frames and allays can take the item, and
-    // villagers, mounts and NPCs must stay usable with the selector in hand
+    // Entity clicks don't fire PlayerInteractEvent. Most entities that react to a held item take it:
+    // animals eat it, piglins barter for it, cows fill a bucket, frames and allays hold it. Players,
+    // villagers, NPCs, click hitboxes and vehicles must stay usable with the selector in hand.
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onInteractEntity(PlayerInteractEntityEvent event) {
-        if (!(event.getRightClicked() instanceof ItemFrame) && !(event.getRightClicked() instanceof Allay)) {
+        ItemStack held = event.getPlayer().getInventory().getItem(event.getHand());
+        if (!items.isOurs(held)) {
             return;
         }
+        if (!keepsItemUsable(event.getRightClicked(), held.getType())) {
+            event.setCancelled(true);
+        }
+    }
+
+    static boolean keepsItemUsable(Entity target, org.bukkit.Material held) {
+        if (target instanceof Player || target instanceof AbstractVillager
+                || target instanceof Mannequin || target instanceof Interaction) {
+            return true;
+        }
+        // Citizens and most NPC plugins tag their entities this way
+        if (target.hasMetadata("NPC")) {
+            return true;
+        }
+        if (!(target instanceof Vehicle)) {
+            return false;
+        }
+        // boats and minecarts take nothing; a horse, camel or strider stays ridable unless the item is
+        // something a mount eats or wears
+        return !(target instanceof LivingEntity) || !mountMayTake(held);
+    }
+
+    private static final java.util.Set<String> MOUNT_ITEMS = java.util.Set.of("WHEAT", "HAY_BLOCK", "SUGAR",
+            "SADDLE", "CHEST", "BUCKET", "WATER_BUCKET", "LEAD", "CARROT_ON_A_STICK",
+            "WARPED_FUNGUS_ON_A_STICK", "WARPED_FUNGUS", "SNOWBALL");
+
+    static boolean mountMayTake(org.bukkit.Material held) {
+        if (held == null) {
+            return true;
+        }
+        String name = held.name();
+        return MOUNT_ITEMS.contains(name) || name.endsWith("_CARPET") || name.endsWith("_ARMOR")
+                || name.endsWith("_HARNESS") || isEdible(held);
+    }
+
+    private static boolean isEdible(org.bukkit.Material held) {
+        try {
+            return held.isEdible();
+        } catch (RuntimeException | LinkageError e) {
+            return true; // no registry (unit tests): the safe answer
+        }
+    }
+
+    // Pick-block (middle click) swaps the picked stack into a hotbar slot and moves that slot's item into
+    // the main inventory, where a locked item could never be moved back. Vanilla only lands on an
+    // occupied slot when the hotbar has no empty one, so steer it to another slot instead.
+    // HIGHEST, so the slot checked here is the one the pick really uses after other plugins' changes
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPickItem(PlayerPickItemEvent event) {
         Player player = event.getPlayer();
-        if (items.isOurs(player.getInventory().getItem(event.getHand()))) {
+        PlayerInventory inv = player.getInventory();
+        int source = event.getSourceSlot();
+        if (source >= 0 && source < inv.getSize() && locked(player, inv.getItem(source))) {
+            event.setCancelled(true);
+            return;
+        }
+        if (source >= 0 && source < HOTBAR_SIZE) {
+            return; // already on the hotbar: vanilla only changes the selected slot
+        }
+        int target = event.getTargetSlot();
+        if (target < 0 || target >= HOTBAR_SIZE || !locked(player, inv.getItem(target))) {
+            return;
+        }
+        int other = otherPickSlot(player, inv, target);
+        if (other < 0) {
+            event.setCancelled(true);
+        } else {
+            event.setTargetSlot(other);
+        }
+    }
+
+    private static final int HOTBAR_SIZE = 9;
+
+    // empty first, then the first slot after the target that holds nothing locked, as vanilla would
+    private int otherPickSlot(Player player, PlayerInventory inv, int target) {
+        for (int i = 0; i < HOTBAR_SIZE; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack == null || stack.isEmpty()) {
+                return i;
+            }
+        }
+        for (int step = 1; step < HOTBAR_SIZE; step++) {
+            int slot = (target + step) % HOTBAR_SIZE;
+            if (!locked(player, inv.getItem(slot))) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    // a pinned arrow (or firework) must not be fired: skipping it here makes the bow look for other ammo
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onReadyArrow(PlayerReadyArrowEvent event) {
+        if (items.isOurs(event.getArrow())) {
+            event.setCancelled(true);
+        }
+    }
+
+    // second line of defence, in case another plugin hands the bow its ammunition directly
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onShootBow(EntityShootBowEvent event) {
+        if (event.getEntity() instanceof Player && items.isOurs(event.getConsumable())) {
             event.setCancelled(true);
         }
     }
@@ -235,6 +346,12 @@ public final class JoinListener implements Listener {
             // an unlocked item can sit in the off-hand; don't let it be placed, eaten or thrown from there
             if (items.isOurs(event.getItem())) {
                 event.setUseItemInHand(Event.Result.DENY);
+                // with an empty main hand the click falls through to the off-hand, and a pot, lectern
+                // or composter would take the copy
+                if (event.getClickedBlock() != null
+                        && takesHeldItem(event.getClickedBlock().getType(), event.getItem().getType())) {
+                    event.setUseInteractedBlock(Event.Result.DENY);
+                }
             }
             return;
         }
@@ -270,7 +387,8 @@ public final class JoinListener implements Listener {
                 event.setUseItemInHand(Event.Result.DENY);
                 // but a block that takes the held item (a pot, shelf, lectern...) would keep a copy in
                 // the world, so don't let the click use those; doors and chests still open
-                if (event.getClickedBlock() != null && takesHeldItem(event.getClickedBlock().getType())) {
+                if (event.getClickedBlock() != null
+                        && takesHeldItem(event.getClickedBlock().getType(), event.getItem().getType())) {
                     event.setUseInteractedBlock(Event.Result.DENY);
                 }
             }
@@ -316,19 +434,45 @@ public final class JoinListener implements Listener {
         if (plugin.debug()) {
             plugin.getLogger().info("[debug] ran '/" + command + "' for " + player.getName()
                     + " -> " + (handled ? "handled" : "NOT handled (unknown command or no permission)"));
+        } else if (!handled && plugin.firstUnhandled(id)) {
+            // once per item until the next reload: a fresh install's /menu that nothing registers would
+            // otherwise look like an item that does nothing
+            plugin.getLogger().warning("Item '" + id + "' ran '/" + command + "' for " + player.getName()
+                    + ", but it did not succeed: no plugin provides it, the player may not use it, or it"
+                    + " answered with its usage. Check the command by running it as that player.");
         }
     }
 
-    // blocks a right-click puts the held item into; by name, so names a server version lacks are skipped
+    // blocks a right-click puts any held item into; by name, so names a server version lacks are skipped
     private static final java.util.Set<String> ITEM_HOLDERS = java.util.Set.of("DECORATED_POT", "LECTERN",
             "CHISELED_BOOKSHELF", "JUKEBOX", "COMPOSTER", "FLOWER_POT", "CAMPFIRE", "SOUL_CAMPFIRE");
 
     static boolean takesHeldItem(org.bukkit.Material type) {
+        return takesHeldItem(type, null);
+    }
+
+    /**
+     * Whether right-clicking this block can keep the held item. Some blocks only take one kind of item
+     * (a cake takes a candle, an anchor glowstone), so for those the held material decides, and a nether
+     * star in the off-hand still lets the player eat the cake. A null held material means unknown.
+     */
+    static boolean takesHeldItem(org.bukkit.Material type, org.bukkit.Material held) {
         if (type == null) {
             return false;
         }
         String name = type.name();
         // shelves (1.21.9+) come in every wood type
-        return ITEM_HOLDERS.contains(name) || name.endsWith("_SHELF") || name.startsWith("POTTED_");
+        if (ITEM_HOLDERS.contains(name) || name.endsWith("_SHELF") || name.startsWith("POTTED_")) {
+            return true;
+        }
+        String item = held == null ? null : held.name();
+        return switch (name) {
+            case "CAKE" -> item == null || item.endsWith("CANDLE");
+            case "RESPAWN_ANCHOR" -> item == null || item.equals("GLOWSTONE");
+            case "VAULT", "OMINOUS_VAULT" -> item == null || item.endsWith("TRIAL_KEY");
+            case "BEEHIVE", "BEE_NEST" -> item == null || item.equals("GLASS_BOTTLE");
+            default -> name.endsWith("CAULDRON") && (item == null || item.endsWith("BUCKET")
+                    || item.equals("GLASS_BOTTLE") || item.endsWith("POTION"));
+        };
     }
 }

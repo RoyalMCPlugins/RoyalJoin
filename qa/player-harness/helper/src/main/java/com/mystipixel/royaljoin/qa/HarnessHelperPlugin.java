@@ -119,7 +119,7 @@ public final class HarnessHelperPlugin extends JavaPlugin implements Listener {
     InventorySnapshot full=snapshot(p);reload();
     check("full-inventory-exact-rollback-old-tags",full.equals(snapshot(p)),snap(p));
     p.getInventory().clear();write(configTwo());reload();check("multiple-items-changed-slots",owned(p.getInventory().getItem(1),"menu")&&owned(p.getInventory().getItem(6),"second"),snap(p));
-    write(configConflict());InventorySnapshot before=snapshot(p);reload();check("deterministic-conflict-rejection",before.equals(snapshot(p)),snap(p));
+    write(configConflict());reload();check("deterministic-conflict-later-wins",owned(p.getInventory().getItem(1),"second")&&countOwned(p,"menu")==0,snap(p));
     write(configBase());p.getInventory().clear();reload();
   }
   private void permission(Player p){
@@ -151,6 +151,7 @@ public final class HarnessHelperPlugin extends JavaPlugin implements Listener {
   private void check(String n,boolean ok,String d){if(ok)getLogger().info("CASE PASS name="+n+" detail="+d);else fail(n,d);}
   private void fail(String n,String d){failures++;getLogger().severe("CASE FAIL name="+n+" detail="+d);}
   private boolean owned(ItemStack i,String id){return i!=null&&i.hasItemMeta()&&id.equals(i.getItemMeta().getPersistentDataContainer().get(key,PersistentDataType.STRING));}
+  private int countOwned(Player p,String id){int n=0;for(ItemStack i:p.getInventory().getContents())if(owned(i,id))n++;return n;}
   private boolean isOwned(ItemStack i){return i!=null&&i.hasItemMeta()&&i.getItemMeta().getPersistentDataContainer().has(key);}
   private boolean hasOwned(Player p){for(ItemStack i:p.getInventory().getContents())if(i!=null&&i.hasItemMeta()&&i.getItemMeta().getPersistentDataContainer().has(key))return true;return false;}
   private int ownedCount(Player p){int n=0;for(ItemStack i:p.getInventory().getContents())if(isOwned(i))n+=i.getAmount();return n;}

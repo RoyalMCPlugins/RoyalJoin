@@ -61,7 +61,10 @@ items:
     world-mode: blacklist     # blacklist = all except those listed; whitelist = only those
     locked: true              # true pins it to its slot; false lets players move it within their inventory
     glow: false
+    priority: 0               # only matters when two items share a slot; higher wins
 ```
+
+Names and lore take `&` colour codes and `&#rrggbb` hex colours.
 
 Add more entries under `items:` for more items.
 
@@ -79,7 +82,7 @@ inherit-default: false        # false replaces the config.yml items for this wor
 items:
   farm-menu:
     slot: 9
-    material: WHEAT
+    material: COMPASS
     name: "&aFarming Menu"
     command: "farmmenu"
 ```
@@ -161,8 +164,32 @@ their own inventory and off-hand. Whatever `locked` says, it can't be dropped, s
 frame or armor stand, crafted with, or placed, eaten or thrown, because the next join, respawn or world
 change hands out a fresh copy and the old one would be a free extra.
 
-**Two items in one slot get a warning at load.** The later one in the config pushes the earlier to a
-free slot, which is almost never what was meant.
+**Two items in one slot: one wins.** A player who qualifies for both gets the one with the higher
+`priority`, or on a tie the one listed later. A world file's items count as listed after `config.yml`'s,
+so with `inherit-default: true` the world's item takes the slot. The other item is not given, and every
+other slot is still filled as usual. A warning at load names the pair. This is how a VIP item replaces
+the normal one: put both in the same slot and give the VIP one the permission and `priority: 1`.
+
+**A mistake in the config at startup skips only what it breaks.** A broken item is left out, a world
+file that can't be read falls back to `config.yml`, and a bad setting uses its default, each with a
+line in the log. `/royaljoin reload` is stricter: if anything is wrong it changes nothing and keeps the
+configuration that was running.
+
+**A full inventory delays the item.** If ordinary items fill the inventory and one sits in the
+item's slot, there is nowhere to move it, so the refresh is skipped and the log says so once. The
+player gets the item at the next join, respawn or world change once there is room.
+
+**Pick-block (middle click) never moves a locked item.** If the picked block would land in its slot,
+it goes to another hotbar slot instead.
+
+**Animals, piglins, blocks and bows can't take the item.** Right-clicking an animal, a piglin, an
+item frame or an allay with it does nothing, and a bow won't fire it. Players, villagers, NPCs, boats
+and minecarts still respond as usual. A material nothing reacts to (the default nether star, a
+compass, a clock) is still the safest choice.
+
+**A command that nothing handles is logged.** The first time an item's command goes unhandled after
+a start or reload, the log names the item and the command, which catches a `/menu` that no plugin
+provides.
 
 **Treat `as-console` commands as privileged input.** Prefer fixed commands and RoyalJoin's `%player%`
 placeholder, which is replaced with the clicking player's account name. Do not put PlaceholderAPI
@@ -186,15 +213,17 @@ may capture this plugin's item into its saved inventory and hand it back on a di
 producing duplicates or losing it. Where that plugin can exclude a slot from its snapshot, exclude the
 one used here.
 
-For RoyalSkyblock, that is:
+For RoyalSkyblock, keep its default:
 
 ```yaml
 profile:
-  externally-managed-hotbar-slots: [9]
+  externally-managed-hotbar-slots: []
 ```
 
-Those slots are left out of the profile snapshot on save and untouched on load, so the item stays put
-across a profile switch.
+RoyalJoin already removes its old copies by tag on every refresh, so it needs no slot excluded.
+Excluding slot 9 is not recommended: RoyalSkyblock goes by slot number, so whatever ordinary item sits
+in that slot (after a player moves an unlocked menu item, or in a world where the item doesn't apply)
+is left out of the profile save and carried to the next profile, an Ironman one included.
 
 ---
 

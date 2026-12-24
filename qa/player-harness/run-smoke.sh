@@ -192,7 +192,7 @@ MCC_PID=""
 grep -q 'RoyalJoinQA joined the game' "$SERVER_DIR/server.log"
 [[ $(grep -c 'RoyalJoinQA joined the game' "$SERVER_DIR/server.log") -ge 2 ]]
 required_cases=(join-configured-full-metadata repeated-refresh-idempotent-full-state reserved-target-partial-merge
-  full-inventory-old-tag-rich-metadata-fixture full-inventory-exact-rollback-old-tags multiple-items-changed-slots deterministic-conflict-rejection
+  full-inventory-old-tag-rich-metadata-fixture full-inventory-exact-rollback-old-tags multiple-items-changed-slots deterministic-conflict-later-wins
   permission-absent permission-grant permission-removal world-whitelist-included
   world-whitelist-excluded-transition world-blacklist-included world-blacklist-excluded-transition
   reload-valid-main-world-cooldown reload-invalid-world-parse-retains-main-world-cooldown
