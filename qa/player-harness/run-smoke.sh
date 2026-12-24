@@ -124,6 +124,10 @@ cp "$HARNESS_DIR/MinecraftClient.ini" "$MCC_CONFIG"
   sleep 2
   printf '/harness protect\n'
   sleep 2
+  printf '/harness pick\n'
+  sleep 1
+  printf '/harness options\n'
+  sleep 7
   printf '/harness papi missing\n'
   sleep 1
   printf '/useitem\n'
@@ -192,13 +196,16 @@ MCC_PID=""
 grep -q 'RoyalJoinQA joined the game' "$SERVER_DIR/server.log"
 [[ $(grep -c 'RoyalJoinQA joined the game' "$SERVER_DIR/server.log") -ge 2 ]]
 required_cases=(join-configured-full-metadata repeated-refresh-idempotent-full-state reserved-target-partial-merge
-  full-inventory-old-tag-rich-metadata-fixture full-inventory-exact-rollback-old-tags multiple-items-changed-slots deterministic-conflict-rejection
+  full-inventory-old-tag-rich-metadata-fixture full-inventory-exact-rollback-old-tags multiple-items-changed-slots deterministic-conflict-later-wins
   permission-absent permission-grant permission-removal world-whitelist-included
   world-whitelist-excluded-transition world-blacklist-included world-blacklist-excluded-transition
   reload-valid-main-world-cooldown reload-invalid-world-parse-retains-main-world-cooldown
   reload-invalid-world-semantic-retains-main-world-cooldown intentional-empty-items
   protected-container-click-real-protocol protected-number-key-synthetic protected-drag-synthetic
   protected-creative-synthetic protected-container-synthetic protected-drop-synthetic protected-offhand-synthetic
+  pick-block-keeps-locked-slot head-own-texture-named item-model-and-world-pattern rank-item-absent
+  refresh-seconds-rewrites-changed-text rank-item-arrives-by-itself rank-item-leaves-by-itself toggle-hides toggle-shows
+  full-inventory-item-follows-when-room copy-never-spawns-on-ground
   protected-item-frame-synthetic protected-allay-synthetic protected-armor-stand-synthetic
   death-keepinventory-false-drops-respawn death-keepinventory-true-drops-respawn
   command-player-sender-substitution-normalization command-player-count

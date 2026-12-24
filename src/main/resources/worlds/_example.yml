@@ -7,12 +7,19 @@
 #         (a shared menu item everywhere, plus something extra here)
 inherit-default: false
 
+# Use this file for the worlds listed here instead of the one it is named after.
+# * stands for any text, so "island_*" covers islands made later too.
+#worlds:
+#  - "island_*"
+
 items:
 
   # Same options as config.yml. See there for the full list.
+  # RoyalJoin stops animals, blocks and bows from taking the item, but a material
+  # nothing reacts to (a compass, a clock, a nether star) is the safest choice.
   farm-menu:
     slot: 9
-    material: WHEAT
+    material: COMPASS
     name: "&aFarming Menu"
     lore:
       - "&7Right-click for farming shops"

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Collections;
+import java.util.stream.Stream;
 
 /**
  * Pins configured items to hotbar slots and runs a command when they're clicked. Knows nothing about
@@ -40,29 +41,67 @@ public final class RoyalJoinPlugin extends JavaPlugin {
     record ActiveConfig(Map<String, HotbarItem> defaults,
                                 Map<String, Map<String, HotbarItem>> perWorld,
                                 Map<String, Boolean> inheritsDefault,
+                                Map<String, List<WorldPattern>> fileWorlds,
                                 long betweenUsesMillis, int spamThreshold,
                                 long spamWindowMillis, long lockoutSeconds,
-                                String cooldownMessage, boolean debug) {}
+                                String cooldownMessage, boolean debug,
+                                int permissionCheckSeconds, boolean allowToggle) {
+
+        /**
+         * The worlds/ file a world uses, or null for config.yml: the file named after it, then a file
+         * listing its exact name, then one with a matching {@code *}. Among equals the first by name wins.
+         */
+        String fileFor(String world) {
+            String name = world.toLowerCase(Locale.ROOT);
+            if (perWorld.containsKey(name) && !fileWorlds.containsKey(name)) {
+                return name;
+            }
+            String byPattern = null;
+            for (Map.Entry<String, List<WorldPattern>> file : fileWorlds.entrySet()) {
+                for (WorldPattern pattern : file.getValue()) {
+                    if (!pattern.matches(name)) {
+                        continue;
+                    }
+                    if (pattern.exact()) {
+                        return file.getKey();
+                    }
+                    if (byPattern == null) {
+                        byPattern = file.getKey();
+                    }
+                }
+            }
+            return byPattern;
+        }
+    }
 
     public record ReloadResult(boolean success, String error) {}
 
-    private ActiveConfig active = new ActiveConfig(Map.of(), Map.of(), Map.of(),
-            400, 6, 3000, 5, "", false);
+    private ActiveConfig active = new ActiveConfig(Map.of(), Map.of(), Map.of(), Map.of(),
+            400, 6, 3000, 5, "", false, 0, false);
+    private boolean configured;
+    private boolean refreshingItems;
     private ItemService itemService;
+    private MessageManager messages;
     private final CooldownTracker cooldowns = new CooldownTracker();
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        this.messages = new MessageManager(this);
         this.itemService = new ItemService(this);
-        ReloadResult initial = reloadItems();
+        // at startup there is no last-good config to keep, so a mistake skips only what it breaks
+        ReloadResult initial = loadItems(true);
         if (!initial.success()) {
-            getLogger().severe("RoyalJoin configuration was not activated: " + initial.error());
+            getLogger().severe("No items are active until this is fixed and /royaljoin reload is run: "
+                    + initial.error());
         }
 
-        getServer().getPluginManager().registerEvents(new JoinListener(this, itemService), this);
+        JoinListener listener = new JoinListener(this, itemService);
+        getServer().getPluginManager().registerEvents(listener, this);
+        SkyblockHook.register(this, listener, listener::reapplyNextTick);
+        getServer().getScheduler().runTaskTimer(this, new ItemRefresher(this, itemService), 20L, 20L);
 
-        RoyalJoinCommand command = new RoyalJoinCommand(this, new MessageManager(this));
+        RoyalJoinCommand command = new RoyalJoinCommand(this, messages);
         if (getCommand("royaljoin") != null) {
             getCommand("royaljoin").setExecutor(command);
             getCommand("royaljoin").setTabCompleter(command);
@@ -103,9 +142,24 @@ public final class RoyalJoinPlugin extends JavaPlugin {
      * configuration, so a rejected reload keeps the last-good one.
      */
     public ReloadResult reloadItems() {
+        return loadItems(false);
+    }
+
+    private ReloadResult loadItems(boolean skipInvalid) {
         try {
-            ActiveConfig candidate = loadCandidate(getDataFolder());
+            List<String> skipped = skipInvalid ? new ArrayList<>() : null;
+            ActiveConfig candidate = loadCandidate(getDataFolder(), skipped);
+            if (skipped != null) {
+                for (String problem : skipped) {
+                    getLogger().severe("Skipped at startup: " + problem
+                            + ". Fix it and run /royaljoin reload.");
+                }
+            }
             active = candidate;
+            configured = true;
+            refreshingItems = Stream.concat(Stream.of(candidate.defaults()), candidate.perWorld().values().stream())
+                    .flatMap(items -> items.values().stream()).anyMatch(item -> item.refreshSeconds() > 0);
+            unhandledWarned.clear();
             cooldowns.configure(candidate.betweenUsesMillis(), candidate.spamThreshold(),
                     candidate.spamWindowMillis(), candidate.lockoutSeconds());
             ensureWorldFolder();
@@ -117,25 +171,58 @@ public final class RoyalJoinPlugin extends JavaPlugin {
             }
             return new ReloadResult(true, null);
         } catch (ConfigException e) {
-            getLogger().warning("Reload rejected; keeping the last-good configuration: " + e.getMessage());
+            if (!skipInvalid) {
+                getLogger().warning("Reload rejected; keeping the last-good configuration: " + e.getMessage());
+            }
             return new ReloadResult(false, e.getMessage());
         }
     }
 
+    private final Set<String> unhandledWarned = new java.util.HashSet<>();
+
+    /** True the first time an item's command goes unhandled since the last load. */
+    boolean firstUnhandled(String id) {
+        return unhandledWarned.add(id);
+    }
+
     static ActiveConfig loadCandidate(File dataFolder) throws ConfigException {
+        return loadCandidate(dataFolder, null);
+    }
+
+    /**
+     * Build a candidate configuration. With {@code skipped} null any mistake rejects the whole candidate
+     * (a reload keeps the last-good one); otherwise a broken item, file or setting is left out, its
+     * problem added to {@code skipped}, and the rest still loads.
+     */
+    static ActiveConfig loadCandidate(File dataFolder, List<String> skipped) throws ConfigException {
         FileConfiguration main = loadYaml(new File(dataFolder, "config.yml"), "config.yml");
         Map<String, HotbarItem> defaults = new LinkedHashMap<>();
         Map<String, Map<String, HotbarItem>> perWorld = new LinkedHashMap<>();
         Map<String, Boolean> inheritsDefault = new LinkedHashMap<>();
-        readItems(itemsSection(main, "config.yml"), defaults, "config.yml");
+        Map<String, List<WorldPattern>> fileWorlds = new LinkedHashMap<>();
+        readItems(itemsSection(main, "config.yml"), defaults, "config.yml", skipped);
 
-        long betweenUses = nonNegativeLong(main, "cooldown.between-uses-ms", 400, "config.yml");
-        int spamThreshold = nonNegativeInt(main, "cooldown.spam-threshold", 6, "config.yml");
-        long spamWindow = positiveLong(main, "cooldown.spam-window-ms", 3000, "config.yml");
-        long lockout = nonNegativeLong(main, "cooldown.lockout-seconds", 5, "config.yml");
-        if (lockout > Long.MAX_VALUE / 1000L) {
-            throw new ConfigException("config.yml: cooldown.lockout-seconds is too large");
-        }
+        long betweenUses = setting(skipped, 400L,
+                () -> nonNegativeLong(main, "cooldown.between-uses-ms", 400, "config.yml"));
+        int spamThreshold = setting(skipped, 6,
+                () -> nonNegativeInt(main, "cooldown.spam-threshold", 6, "config.yml"));
+        long spamWindow = setting(skipped, 3000L,
+                () -> positiveLong(main, "cooldown.spam-window-ms", 3000, "config.yml"));
+        long lockout = setting(skipped, 5L, () -> {
+            long value = nonNegativeLong(main, "cooldown.lockout-seconds", 5, "config.yml");
+            if (value > Long.MAX_VALUE / 1000L) {
+                throw new ConfigException("config.yml: cooldown.lockout-seconds is too large");
+            }
+            return value;
+        });
+        String cooldownMessage = setting(skipped, bundledString("cooldown.message"),
+                () -> stringValue(main, "cooldown.message", bundledString("cooldown.message"), "config.yml"));
+        boolean debug = setting(skipped, false,
+                () -> booleanValue(main, "settings.debug", false, "config.yml"));
+        int permissionCheck = setting(skipped, 5,
+                () -> nonNegativeInt(main, "settings.permission-check-seconds", 5, "config.yml"));
+        boolean allowToggle = setting(skipped, false,
+                () -> booleanValue(main, "settings.allow-toggle", false, "config.yml"));
 
         File folder = new File(dataFolder, "worlds");
         if (folder.isDirectory()) {
@@ -148,22 +235,60 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                 String fileName = file.getName();
                 if (fileName.startsWith("_")) continue;
                 String world = fileName.substring(0, fileName.length() - 4).toLowerCase(Locale.ROOT);
-                if (perWorld.containsKey(world)) {
-                    throw new ConfigException("worlds/" + fileName + ": duplicates world '" + world + "'");
+                String source = "worlds/" + fileName;
+                try {
+                    if (perWorld.containsKey(world)) {
+                        throw new ConfigException(source + ": duplicates world '" + world + "'");
+                    }
+                    FileConfiguration cfg = loadYaml(file, source);
+                    // read first: if the rest of the file is broken, these are the worlds left without items
+                    if (cfg.contains("worlds")) {
+                        fileWorlds.put(world, WorldPattern.all(worldList(cfg, source)));
+                    }
+                    boolean inherit = booleanValue(cfg, "inherit-default", false, source);
+                    Map<String, HotbarItem> loaded = new LinkedHashMap<>();
+                    readItems(itemsSection(cfg, source), loaded, source, skipped);
+                    perWorld.put(world, immutableOrdered(loaded));
+                    inheritsDefault.put(world, inherit);
+                } catch (ConfigException e) {
+                    if (skipped == null) throw e;
+                    skipped.add(e.getMessage() + " (its world gets no items; if the file has a worlds: list"
+                            + " that couldn't be read either, those worlds use config.yml)");
+                    // no items there rather than config.yml's: the file may exist to keep those out
+                    if (perWorld.putIfAbsent(world, Map.of()) == null) {
+                        inheritsDefault.put(world, false);
+                    }
                 }
-                FileConfiguration cfg = loadYaml(file, "worlds/" + fileName);
-                Map<String, HotbarItem> loaded = new LinkedHashMap<>();
-                readItems(itemsSection(cfg, "worlds/" + fileName), loaded, "worlds/" + fileName);
-                perWorld.put(world, immutableOrdered(loaded));
-                inheritsDefault.put(world, booleanValue(cfg, "inherit-default", false,
-                        "worlds/" + fileName));
             }
         }
         return new ActiveConfig(immutableOrdered(defaults), immutableOrdered(perWorld),
-                immutableOrdered(inheritsDefault),
-                betweenUses, spamThreshold, spamWindow, lockout,
-                stringValue(main, "cooldown.message", bundledString("cooldown.message"), "config.yml"),
-                booleanValue(main, "settings.debug", false, "config.yml"));
+                immutableOrdered(inheritsDefault), immutableOrdered(fileWorlds),
+                betweenUses, spamThreshold, spamWindow, lockout, cooldownMessage, debug,
+                permissionCheck, allowToggle);
+    }
+
+    private static List<String> worldList(ConfigurationSection cfg, String source) throws ConfigException {
+        if (!(cfg.get("worlds") instanceof List<?> values) || values.isEmpty()
+                || values.stream().anyMatch(value -> !(value instanceof String))) {
+            throw new ConfigException(source + ": worlds must be a list of world names");
+        }
+        return values.stream().map(String.class::cast).toList();
+    }
+
+    @FunctionalInterface
+    private interface ConfigRead<T> {
+        T read() throws ConfigException;
+    }
+
+    // a bad setting falls back to its default when skipping, and rejects the candidate otherwise
+    private static <T> T setting(List<String> skipped, T fallback, ConfigRead<T> read) throws ConfigException {
+        try {
+            return read.read();
+        } catch (ConfigException e) {
+            if (skipped == null) throw e;
+            skipped.add(e.getMessage() + " (using the default)");
+            return fallback;
+        }
     }
 
     private void ensureWorldFolder() {
@@ -195,20 +320,25 @@ public final class RoyalJoinPlugin extends JavaPlugin {
         }
     }
 
-    private static void readItems(ConfigurationSection section, Map<String, HotbarItem> into, String source)
-            throws ConfigException {
+    private static void readItems(ConfigurationSection section, Map<String, HotbarItem> into, String source,
+                                  List<String> skipped) throws ConfigException {
         if (section == null) {
             return;
         }
         for (String id : section.getKeys(false)) {
-            ConfigurationSection entry = section.getConfigurationSection(id);
-            if (entry == null) {
-                throw new ConfigException(source + ": item '" + id + "' must be a section");
-            }
             try {
-                into.put(id, HotbarItem.load(id, entry));
+                ConfigurationSection entry = section.getConfigurationSection(id);
+                if (entry == null) {
+                    throw new ConfigException(source + ": item '" + id + "' must be a section");
+                }
+                try {
+                    into.put(id, HotbarItem.load(id, entry));
+                } catch (ConfigException e) {
+                    throw new ConfigException(source + ": " + e.getMessage(), e);
+                }
             } catch (ConfigException e) {
-                throw new ConfigException(source + ": " + e.getMessage(), e);
+                if (skipped == null) throw e;
+                skipped.add(e.getMessage());
             }
         }
     }
@@ -218,11 +348,11 @@ public final class RoyalJoinPlugin extends JavaPlugin {
         if (world == null) {
             return new ArrayList<>(active.defaults().values());
         }
-        return itemsForKey(active, world.getName().toLowerCase(Locale.ROOT));
+        return itemsForKey(active, active.fileFor(world.getName()));
     }
 
     private List<HotbarItem> itemsForKey(ActiveConfig config, String key) {
-        Map<String, HotbarItem> specific = config.perWorld().get(key);
+        Map<String, HotbarItem> specific = key == null ? null : config.perWorld().get(key);
         if (specific == null) {
             return new ArrayList<>(config.defaults().values());
         }
@@ -235,16 +365,17 @@ public final class RoyalJoinPlugin extends JavaPlugin {
         return new ArrayList<>(merged.values());
     }
 
-    // only warns: items limited by permission or world may never meet; a real clash is rejected at apply time
+    // only warns: items limited by permission or world may never meet; when they do, one wins the slot
     private void warnSlotClashes(List<HotbarItem> items, Set<String> ownIds, String source) {
-        Map<Integer, String> bySlot = new HashMap<>();
+        Map<List<Integer>, String> bySlot = new HashMap<>();
         for (HotbarItem item : items) {
-            String earlier = bySlot.putIfAbsent(item.slot(), item.id());
+            // different priorities mean the owner has already said which one wins
+            String earlier = bySlot.putIfAbsent(List.of(item.slot(), item.priority()), item.id());
             // Only report clashes this file is part of; config.yml's own are reported once, for config.yml.
             if (earlier != null && (ownIds.contains(earlier) || ownIds.contains(item.id()))) {
                 getLogger().warning("Items '" + earlier + "' and '" + item.id() + "' (" + source + ") are both"
-                        + " in slot " + (item.slot() + 1) + ". Give one a different slot unless their permissions or"
-                        + " worlds keep them apart.");
+                        + " in slot " + (item.slot() + 1) + ". A player who qualifies for both gets only the one"
+                        + " listed later. Give one a different slot, or a priority if that is what you want.");
             }
         }
     }
@@ -255,8 +386,8 @@ public final class RoyalJoinPlugin extends JavaPlugin {
      */
     public HotbarItem item(World world, String id) {
         if (world != null) {
-            String key = world.getName().toLowerCase(Locale.ROOT);
-            Map<String, HotbarItem> specific = active.perWorld().get(key);
+            String key = active.fileFor(world.getName());
+            Map<String, HotbarItem> specific = key == null ? null : active.perWorld().get(key);
             if (specific != null) {
                 HotbarItem own = specific.get(id);
                 if (own != null || !active.inheritsDefault().getOrDefault(key, false)) {
@@ -269,6 +400,27 @@ public final class RoyalJoinPlugin extends JavaPlugin {
 
     public int itemCount() {
         return active.defaults().size() + active.perWorld().values().stream().mapToInt(Map::size).sum();
+    }
+
+    /** False until a configuration has loaded; before that nobody's items may be added or taken away. */
+    boolean configured() {
+        return configured;
+    }
+
+    int permissionCheckSeconds() {
+        return active.permissionCheckSeconds();
+    }
+
+    public boolean allowToggle() {
+        return active.allowToggle();
+    }
+
+    boolean hasRefreshingItems() {
+        return refreshingItems;
+    }
+
+    public MessageManager messages() {
+        return messages;
     }
 
     public boolean debug() {

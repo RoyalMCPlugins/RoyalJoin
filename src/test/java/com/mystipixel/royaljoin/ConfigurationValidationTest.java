@@ -79,6 +79,44 @@ class ConfigurationValidationTest {
         assertEquals("", RoyalJoinPlugin.loadCandidate(data.toFile()).cooldownMessage());
     }
 
+    // J5: at startup one mistake must not take every item away (items are built without a server here,
+    // so the broken ones are malformed entries, not unknown materials)
+    @Test
+    void startupSkipsOnlyTheBrokenItem() throws Exception {
+        write("config.yml", "items:\n  broken: 5\nsettings:\n  debug: true\n");
+        java.util.List<String> skipped = new java.util.ArrayList<>();
+        RoyalJoinPlugin.ActiveConfig config = RoyalJoinPlugin.loadCandidate(data.toFile(), skipped);
+        assertTrue(config.defaults().isEmpty());
+        assertTrue(config.debug(), "the rest of config.yml still loads");
+        assertEquals(1, skipped.size());
+        assertTrue(skipped.get(0).contains("broken"), skipped.get(0));
+        // a reload stays all-or-nothing
+        assertThrows(ConfigException.class, () -> RoyalJoinPlugin.loadCandidate(data.toFile()));
+    }
+
+    @Test
+    void startupSkipsAnUnreadableWorldFileAndKeepsTheRest() throws Exception {
+        validMain();
+        write("worlds/farm.yml", "items: [\n");
+        write("worlds/hub.yml", "inherit-default: true\nitems: {}\n");
+        java.util.List<String> skipped = new java.util.ArrayList<>();
+        RoyalJoinPlugin.ActiveConfig config = RoyalJoinPlugin.loadCandidate(data.toFile(), skipped);
+        assertTrue(config.perWorld().get("farm").isEmpty(), "no items, not config.yml's");
+        assertFalse(config.inheritsDefault().get("farm"));
+        assertTrue(config.perWorld().containsKey("hub"));
+        assertTrue(config.inheritsDefault().get("hub"));
+        assertEquals(1, skipped.size());
+        assertTrue(skipped.get(0).contains("worlds/farm.yml"), skipped.get(0));
+    }
+
+    @Test
+    void startupFallsBackToTheDefaultForABadSetting() throws Exception {
+        write("config.yml", "cooldown:\n  spam-window-ms: 0\nitems: {}\n");
+        java.util.List<String> skipped = new java.util.ArrayList<>();
+        assertEquals(3000, RoyalJoinPlugin.loadCandidate(data.toFile(), skipped).spamWindowMillis());
+        assertEquals(1, skipped.size());
+    }
+
     private String item(String mode, String command) {
         return "items:\n  menu:\n    material: NETHER_STAR\n    slot: 9\n    command: \""
                 + command + "\"\n    world-mode: \"" + mode + "\"\n";

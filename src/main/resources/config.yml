@@ -11,6 +11,11 @@ items:
     # Hotbar position, 1-9 left to right. 9 is the far-right slot.
     slot: 9
 
+    # Only needed when two items share a slot (say, a VIP menu that replaces the
+    # normal one). A player who qualifies for both gets the higher priority; on a
+    # tie, the item listed later (a world file's items come after these).
+    #priority: 0
+
     # Any Minecraft item id.
     material: NETHER_STAR
 
@@ -25,8 +30,32 @@ items:
     # PlaceholderAPI placeholders resolve at the moment of the click.
     command: "menu"
 
+    # More than one thing per click. right, left, shift-right and shift-left each take
+    # a list; a shift click without its own list does the same as the plain click.
+    # These add to 'command' above, or replace it for a click both of them set.
+    #   menu                     - a command, run as as-console says
+    #   [player] menu            - a command run as the player
+    #   [console] give %player% bread   - a command run from console
+    #   [message] &aHello        - a chat line to the player
+    #   [sound] minecraft:ui.button.click 1 1   - a sound, with volume and pitch
+    #clicks:
+    #  left:
+    #    - "[sound] minecraft:ui.button.click"
+    #    - "profile"
+    #  shift-right: ["warps"]
+
     # Resource-pack icon: sets the item's custom_model_data. Remove for none.
     #custom-model-data: 1001
+
+    # Or another item model, by id. Works with vanilla models too.
+    #item-model: "mypack:menu_icon"
+
+    # With material PLAYER_HEAD: whose head it shows. %player% is the player's own.
+    #skull-owner: "%player%"
+
+    # With material PLAYER_HEAD: a custom head instead, as the base64 value or the
+    # textures.minecraft.net address head sites give.
+    #texture: ""
 
     # false - run as the player (respects their permissions)
     # true  - run from console (for commands players may not have access to)
@@ -42,7 +71,8 @@ items:
     permission: ""
 
     # Narrow this one item to certain worlds without giving them their own file.
-    # Empty list = every world.
+    # Empty list = every world. * stands for any text: "island_*" is every world whose
+    # name starts with island_.
     #   blacklist - every world EXCEPT those listed
     #   whitelist - ONLY the worlds listed
     worlds: []
@@ -58,6 +88,18 @@ items:
 
     # Adds the enchantment shimmer without an enchantment.
     glow: false
+
+    # true lets a right-click on a chest, door, button and so on use that block
+    # instead of running the command. Sneak-clicking the block runs the command.
+    #open-blocks: false
+
+    # Seconds between two uses of this item, on top of the rate limit below. 0 = none.
+    # Rejoining doesn't reset it, a server restart does.
+    #cooldown-seconds: 0
+
+    # Update the placeholders in the name and lore this often. 0 = only when the item
+    # is applied. The item is only rewritten when its text changed.
+    #refresh-seconds: 0
 
 # Rate limiting: the gap stops a menu re-opening while a click is held; the burst
 # guard catches auto-clickers firing at exactly the gap interval.
@@ -80,3 +122,11 @@ settings:
   # Logs every click on one of these items and what the command did. Turn on when a
   # button isn't doing what you expect; leave off otherwise.
   debug: false
+
+  # How often to look for players who gained or lost an item since it was last given:
+  # a rank bought, or room made in a full inventory. 0 turns it off.
+  permission-check-seconds: 5
+
+  # true lets players hide their items with /royaljoin toggle (permission
+  # royaljoin.toggle, everyone by default).
+  allow-toggle: false
