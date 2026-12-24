@@ -90,6 +90,7 @@ class ItemOptionsTest {
                 ItemAction.command("give %player% bread", true),
                 ItemAction.command("profile", false)), actions.get(Trigger.LEFT));
         assertEquals(List.of(ItemAction.command("warps", false)), actions.get(Trigger.SHIFT_RIGHT));
+        assertEquals(java.util.Set.of(Trigger.LEFT), actions("command: ''\nclicks:\n  left: spawn").keySet());
         assertEquals("spawn", actions("command: menu\nclicks:\n  right: spawn").get(Trigger.RIGHT).get(0).text());
     }
 
@@ -173,6 +174,9 @@ class ItemOptionsTest {
         listener.onInteract(open);
         verify(open, never()).setCancelled(true);
         verify(open).setUseItemInHand(Event.Result.DENY);
+        PlayerInteractEvent swing = click(Action.LEFT_CLICK_BLOCK, Material.CHEST);
+        listener.onInteract(swing);
+        verify(swing).setCancelled(true);
         verify(player, never()).performCommand(anyString());
 
         when(player.isSneaking()).thenReturn(true);

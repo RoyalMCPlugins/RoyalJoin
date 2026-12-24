@@ -68,7 +68,7 @@ public final class ItemService {
                         + " RoyalJoin slot(s), so their items were not given. They get them once there is room.");
                 plugin.messages().send(player, "inventory-full");
             }
-            applied.put(player.getUniqueId(), Set.of());
+            applied.put(player.getUniqueId(), NO_ROOM);
             return false;
         }
         fullInventoryWarned.remove(player.getUniqueId());
@@ -102,7 +102,10 @@ public final class ItemService {
         return ids;
     }
 
-    // the ids each player was last given, empty after a refresh that found no room
+    // never equal to a real set of ids, so the next check tries again whatever is wanted by then
+    private static final Set<String> NO_ROOM = Set.of("");
+
+    // the ids each player was last given, or NO_ROOM
     private final Map<java.util.UUID, Set<String>> applied = new java.util.HashMap<>();
 
     /**
@@ -120,7 +123,9 @@ public final class ItemService {
     void refreshText(Player player, long seconds) {
         PlayerInventory inv = player.getInventory();
         for (HotbarItem item : plugin.itemsFor(player.getWorld())) {
-            if (item.refreshSeconds() <= 0 || seconds % item.refreshSeconds() != 0) {
+            // offset per player, so a full server doesn't resolve everyone's placeholders in one tick
+            if (item.refreshSeconds() <= 0
+                    || (seconds + (player.getUniqueId().hashCode() & 0xffff)) % item.refreshSeconds() != 0) {
                 continue;
             }
             for (int i = 0; i < inv.getSize(); i++) {

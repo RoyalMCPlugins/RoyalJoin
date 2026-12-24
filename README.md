@@ -137,7 +137,8 @@ inherit-default: false
 items: ...
 ```
 
-If several files fit a world, an exact name beats a pattern, then the first file by name wins.
+If several files fit a world, the file named after it wins, then one that lists its exact name, then one
+with a matching pattern. Among equals the first file by name wins.
 
 ### Rate limiting
 
@@ -215,17 +216,20 @@ other slot is still filled as usual. A warning at load names the pair. This is h
 the normal one: put both in the same slot and give the VIP one the permission and `priority: 1`.
 
 **A mistake in the config at startup skips only what it breaks.** A broken item is left out, a world
-whose file can't be read gets no items, and a bad setting uses its default, each with a line in the
+whose file can't be read gets no items (worlds the file only listed under `worlds:` fall back to
+`config.yml`, because the list couldn't be read either), and a bad setting uses its default, each with a line in the
 log. If `config.yml` itself can't be read, no items are active until it is fixed and reloaded. `/royaljoin reload` is stricter: if anything is wrong it changes nothing and keeps the
 configuration that was running.
 
 **A full inventory delays the item.** If ordinary items fill the inventory and one sits in the
 item's slot, there is nowhere to move it, so the refresh is skipped, and the player and the log are told
-once. The item follows within seconds of there being room.
+once. The item follows within seconds of there being room, or at the next join, respawn or world change
+if `settings.permission-check-seconds` is 0.
 
 **A new rank's item appears within seconds.** Every `settings.permission-check-seconds` (default 5, 0 for
 off) RoyalJoin compares the items a player should have with those it last gave, and refreshes on a
-difference. It doesn't look at the inventory, so an arena plugin that empties it is left alone.
+difference. It doesn't look at the inventory, so an arena plugin that empties it is left alone. The one exception is a player still waiting for room:
+they get their item as soon as there is some.
 
 **Placeholders are updated when the item is applied**, or every `refresh-seconds` where an item sets it.
 PlaceholderAPI runs on the main thread, so avoid very short intervals with slow placeholders.

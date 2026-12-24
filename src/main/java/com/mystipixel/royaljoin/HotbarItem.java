@@ -132,9 +132,9 @@ public final class HotbarItem {
         Map<Trigger, List<ItemAction>> actions = new EnumMap<>(Trigger.class);
         boolean asConsole = booleanValue(sec, "as-console", false, id);
         ClickType click = ClickType.parse(stringValue(sec, "click", "right", id), id);
-        if (sec.contains("command") || !sec.contains("clicks")) {
-            List<ItemAction> command = List.of(ItemAction.command(
-                    normalizeCommand(stringValue(sec, "command", "", id), id), asConsole));
+        String rawCommand = stringValue(sec, "command", "", id);
+        if (!rawCommand.isBlank() || !sec.contains("clicks")) {
+            List<ItemAction> command = List.of(ItemAction.command(normalizeCommand(rawCommand, id), asConsole));
             if (click != ClickType.LEFT) {
                 actions.put(Trigger.RIGHT, command);
             }

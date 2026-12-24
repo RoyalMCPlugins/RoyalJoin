@@ -109,7 +109,7 @@ public final class JoinListener implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         plugin.cooldowns().forget(event.getPlayer());   // keep the tracker bounded
         items.forget(event.getPlayer());
-        lastDrop.remove(event.getPlayer().getUniqueId());
+        swingExpected.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
@@ -207,18 +207,22 @@ public final class JoinListener implements Listener {
     public void onDrop(PlayerDropItemEvent event) {
         if (items.isOurs(event.getItemDrop().getItemStack())) {
             event.setCancelled(true);
-            lastDrop.put(event.getPlayer().getUniqueId(), System.currentTimeMillis());
+            expectSwing(event.getPlayer());
         }
     }
 
-    // the drop key also swings the arm, which arrives as a left click in the air
-    private static final long DROP_SWING_MILLIS = 150;
-    private final Map<UUID, Long> lastDrop = new HashMap<>();
+    // the drop key and opening a block also swing the arm, which can arrive as a left click
+    private static final long SWING_MILLIS = 150;
+    private final Map<UUID, Long> swingExpected = new HashMap<>();
 
-    private boolean swingFromDrop(PlayerInteractEvent event) {
-        Long at = lastDrop.get(event.getPlayer().getUniqueId());
+    private void expectSwing(Player player) {
+        swingExpected.put(player.getUniqueId(), System.currentTimeMillis());
+    }
+
+    private boolean onlyASwing(PlayerInteractEvent event) {
+        Long at = swingExpected.get(event.getPlayer().getUniqueId());
         return at != null && event.getAction().isLeftClick()
-                && System.currentTimeMillis() - at < DROP_SWING_MILLIS;
+                && System.currentTimeMillis() - at < SWING_MILLIS;
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
@@ -399,6 +403,7 @@ public final class JoinListener implements Listener {
         }
         boolean right = event.getAction().isRightClick();
         if (item.openBlocks() && opensBlock(event)) {
+            expectSwing(player);
             event.setUseItemInHand(Event.Result.DENY);
             return;
         }
@@ -421,7 +426,7 @@ public final class JoinListener implements Listener {
             return;
         }
         event.setCancelled(true);
-        if (swingFromDrop(event)) {
+        if (onlyASwing(event)) {
             return;
         }
 

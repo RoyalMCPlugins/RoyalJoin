@@ -48,8 +48,8 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                                 int permissionCheckSeconds, boolean allowToggle) {
 
         /**
-         * The worlds/ file a world uses, or null for config.yml. A name match beats a {@code *} match, and
-         * among equals the first file by name wins.
+         * The worlds/ file a world uses, or null for config.yml: the file named after it, then a file
+         * listing its exact name, then one with a matching {@code *}. Among equals the first by name wins.
          */
         String fileFor(String world) {
             String name = world.toLowerCase(Locale.ROOT);
@@ -252,7 +252,8 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                     inheritsDefault.put(world, inherit);
                 } catch (ConfigException e) {
                     if (skipped == null) throw e;
-                    skipped.add(e.getMessage());
+                    skipped.add(e.getMessage() + " (its world gets no items; if the file has a worlds: list"
+                            + " that couldn't be read either, those worlds use config.yml)");
                     // no items there rather than config.yml's: the file may exist to keep those out
                     if (perWorld.putIfAbsent(world, Map.of()) == null) {
                         inheritsDefault.put(world, false);
