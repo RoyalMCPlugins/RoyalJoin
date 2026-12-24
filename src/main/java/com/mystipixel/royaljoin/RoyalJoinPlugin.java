@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Collections;
+import java.util.stream.Stream;
 
 /**
  * Pins configured items to hotbar slots and runs a command when they're clicked. Knows nothing about
@@ -40,21 +41,53 @@ public final class RoyalJoinPlugin extends JavaPlugin {
     record ActiveConfig(Map<String, HotbarItem> defaults,
                                 Map<String, Map<String, HotbarItem>> perWorld,
                                 Map<String, Boolean> inheritsDefault,
+                                Map<String, List<WorldPattern>> fileWorlds,
                                 long betweenUsesMillis, int spamThreshold,
                                 long spamWindowMillis, long lockoutSeconds,
-                                String cooldownMessage, boolean debug) {}
+                                String cooldownMessage, boolean debug,
+                                int permissionCheckSeconds, boolean allowToggle) {
+
+        /**
+         * The worlds/ file a world uses, or null for config.yml: the file named after it, then a file
+         * listing its exact name, then one with a matching {@code *}. Among equals the first by name wins.
+         */
+        String fileFor(String world) {
+            String name = world.toLowerCase(Locale.ROOT);
+            if (perWorld.containsKey(name) && !fileWorlds.containsKey(name)) {
+                return name;
+            }
+            String byPattern = null;
+            for (Map.Entry<String, List<WorldPattern>> file : fileWorlds.entrySet()) {
+                for (WorldPattern pattern : file.getValue()) {
+                    if (!pattern.matches(name)) {
+                        continue;
+                    }
+                    if (pattern.exact()) {
+                        return file.getKey();
+                    }
+                    if (byPattern == null) {
+                        byPattern = file.getKey();
+                    }
+                }
+            }
+            return byPattern;
+        }
+    }
 
     public record ReloadResult(boolean success, String error) {}
 
-    private ActiveConfig active = new ActiveConfig(Map.of(), Map.of(), Map.of(),
-            400, 6, 3000, 5, "", false);
+    private ActiveConfig active = new ActiveConfig(Map.of(), Map.of(), Map.of(), Map.of(),
+            400, 6, 3000, 5, "", false, 0, false);
     private boolean configured;
+    private boolean refreshingItems;
     private ItemService itemService;
+    private MessageManager messages;
     private final CooldownTracker cooldowns = new CooldownTracker();
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        this.messages = new MessageManager(this);
         this.itemService = new ItemService(this);
         // at startup there is no last-good config to keep, so a mistake skips only what it breaks
         ReloadResult initial = loadItems(true);
@@ -63,9 +96,12 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                     + initial.error());
         }
 
-        getServer().getPluginManager().registerEvents(new JoinListener(this, itemService), this);
+        JoinListener listener = new JoinListener(this, itemService);
+        getServer().getPluginManager().registerEvents(listener, this);
+        SkyblockHook.register(this, listener, listener::reapplyNextTick);
+        getServer().getScheduler().runTaskTimer(this, new ItemRefresher(this, itemService), 20L, 20L);
 
-        RoyalJoinCommand command = new RoyalJoinCommand(this, new MessageManager(this));
+        RoyalJoinCommand command = new RoyalJoinCommand(this, messages);
         if (getCommand("royaljoin") != null) {
             getCommand("royaljoin").setExecutor(command);
             getCommand("royaljoin").setTabCompleter(command);
@@ -121,6 +157,8 @@ public final class RoyalJoinPlugin extends JavaPlugin {
             }
             active = candidate;
             configured = true;
+            refreshingItems = Stream.concat(Stream.of(candidate.defaults()), candidate.perWorld().values().stream())
+                    .flatMap(items -> items.values().stream()).anyMatch(item -> item.refreshSeconds() > 0);
             unhandledWarned.clear();
             cooldowns.configure(candidate.betweenUsesMillis(), candidate.spamThreshold(),
                     candidate.spamWindowMillis(), candidate.lockoutSeconds());
@@ -161,6 +199,7 @@ public final class RoyalJoinPlugin extends JavaPlugin {
         Map<String, HotbarItem> defaults = new LinkedHashMap<>();
         Map<String, Map<String, HotbarItem>> perWorld = new LinkedHashMap<>();
         Map<String, Boolean> inheritsDefault = new LinkedHashMap<>();
+        Map<String, List<WorldPattern>> fileWorlds = new LinkedHashMap<>();
         readItems(itemsSection(main, "config.yml"), defaults, "config.yml", skipped);
 
         long betweenUses = setting(skipped, 400L,
@@ -180,6 +219,10 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                 () -> stringValue(main, "cooldown.message", bundledString("cooldown.message"), "config.yml"));
         boolean debug = setting(skipped, false,
                 () -> booleanValue(main, "settings.debug", false, "config.yml"));
+        int permissionCheck = setting(skipped, 5,
+                () -> nonNegativeInt(main, "settings.permission-check-seconds", 5, "config.yml"));
+        boolean allowToggle = setting(skipped, false,
+                () -> booleanValue(main, "settings.allow-toggle", false, "config.yml"));
 
         File folder = new File(dataFolder, "worlds");
         if (folder.isDirectory()) {
@@ -198,6 +241,10 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                         throw new ConfigException(source + ": duplicates world '" + world + "'");
                     }
                     FileConfiguration cfg = loadYaml(file, source);
+                    // read first: if the rest of the file is broken, these are the worlds left without items
+                    if (cfg.contains("worlds")) {
+                        fileWorlds.put(world, WorldPattern.all(worldList(cfg, source)));
+                    }
                     boolean inherit = booleanValue(cfg, "inherit-default", false, source);
                     Map<String, HotbarItem> loaded = new LinkedHashMap<>();
                     readItems(itemsSection(cfg, source), loaded, source, skipped);
@@ -205,7 +252,8 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                     inheritsDefault.put(world, inherit);
                 } catch (ConfigException e) {
                     if (skipped == null) throw e;
-                    skipped.add(e.getMessage());
+                    skipped.add(e.getMessage() + " (its world gets no items; if the file has a worlds: list"
+                            + " that couldn't be read either, those worlds use config.yml)");
                     // no items there rather than config.yml's: the file may exist to keep those out
                     if (perWorld.putIfAbsent(world, Map.of()) == null) {
                         inheritsDefault.put(world, false);
@@ -214,8 +262,17 @@ public final class RoyalJoinPlugin extends JavaPlugin {
             }
         }
         return new ActiveConfig(immutableOrdered(defaults), immutableOrdered(perWorld),
-                immutableOrdered(inheritsDefault),
-                betweenUses, spamThreshold, spamWindow, lockout, cooldownMessage, debug);
+                immutableOrdered(inheritsDefault), immutableOrdered(fileWorlds),
+                betweenUses, spamThreshold, spamWindow, lockout, cooldownMessage, debug,
+                permissionCheck, allowToggle);
+    }
+
+    private static List<String> worldList(ConfigurationSection cfg, String source) throws ConfigException {
+        if (!(cfg.get("worlds") instanceof List<?> values) || values.isEmpty()
+                || values.stream().anyMatch(value -> !(value instanceof String))) {
+            throw new ConfigException(source + ": worlds must be a list of world names");
+        }
+        return values.stream().map(String.class::cast).toList();
     }
 
     @FunctionalInterface
@@ -291,11 +348,11 @@ public final class RoyalJoinPlugin extends JavaPlugin {
         if (world == null) {
             return new ArrayList<>(active.defaults().values());
         }
-        return itemsForKey(active, world.getName().toLowerCase(Locale.ROOT));
+        return itemsForKey(active, active.fileFor(world.getName()));
     }
 
     private List<HotbarItem> itemsForKey(ActiveConfig config, String key) {
-        Map<String, HotbarItem> specific = config.perWorld().get(key);
+        Map<String, HotbarItem> specific = key == null ? null : config.perWorld().get(key);
         if (specific == null) {
             return new ArrayList<>(config.defaults().values());
         }
@@ -310,15 +367,15 @@ public final class RoyalJoinPlugin extends JavaPlugin {
 
     // only warns: items limited by permission or world may never meet; when they do, one wins the slot
     private void warnSlotClashes(List<HotbarItem> items, Set<String> ownIds, String source) {
-        Map<Integer, String> bySlot = new HashMap<>();
+        Map<List<Integer>, String> bySlot = new HashMap<>();
         for (HotbarItem item : items) {
-            String earlier = bySlot.putIfAbsent(item.slot(), item.id());
+            // different priorities mean the owner has already said which one wins
+            String earlier = bySlot.putIfAbsent(List.of(item.slot(), item.priority()), item.id());
             // Only report clashes this file is part of; config.yml's own are reported once, for config.yml.
             if (earlier != null && (ownIds.contains(earlier) || ownIds.contains(item.id()))) {
                 getLogger().warning("Items '" + earlier + "' and '" + item.id() + "' (" + source + ") are both"
-                        + " in slot " + (item.slot() + 1) + ". A player who qualifies for both gets only the one with"
-                        + " the higher priority (or, on a tie, the one listed later). Give one a different slot"
-                        + " unless their permissions or worlds keep them apart.");
+                        + " in slot " + (item.slot() + 1) + ". A player who qualifies for both gets only the one"
+                        + " listed later. Give one a different slot, or a priority if that is what you want.");
             }
         }
     }
@@ -329,8 +386,8 @@ public final class RoyalJoinPlugin extends JavaPlugin {
      */
     public HotbarItem item(World world, String id) {
         if (world != null) {
-            String key = world.getName().toLowerCase(Locale.ROOT);
-            Map<String, HotbarItem> specific = active.perWorld().get(key);
+            String key = active.fileFor(world.getName());
+            Map<String, HotbarItem> specific = key == null ? null : active.perWorld().get(key);
             if (specific != null) {
                 HotbarItem own = specific.get(id);
                 if (own != null || !active.inheritsDefault().getOrDefault(key, false)) {
@@ -348,6 +405,22 @@ public final class RoyalJoinPlugin extends JavaPlugin {
     /** False until a configuration has loaded; before that nobody's items may be added or taken away. */
     boolean configured() {
         return configured;
+    }
+
+    int permissionCheckSeconds() {
+        return active.permissionCheckSeconds();
+    }
+
+    public boolean allowToggle() {
+        return active.allowToggle();
+    }
+
+    boolean hasRefreshingItems() {
+        return refreshingItems;
+    }
+
+    public MessageManager messages() {
+        return messages;
     }
 
     public boolean debug() {

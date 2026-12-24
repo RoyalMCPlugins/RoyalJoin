@@ -4,14 +4,18 @@ main: com.mystipixel.royaljoin.RoyalJoinPlugin
 api-version: '26.2'
 author: Mystipixel
 # Placeholders in item names/lore/commands resolve through PlaceholderAPI when it is installed.
-softdepend: [PlaceholderAPI]
+# RoyalSkyblock first, so its profile switch event can be found.
+softdepend: [PlaceholderAPI, RoyalSkyblock]
 description: Pins configurable items to players' hotbar slots that run a command when clicked.
 commands:
   royaljoin:
-    description: RoyalJoin admin tools.
-    usage: /royaljoin reload
+    description: Reload or refresh the hotbar items, or hide your own.
+    usage: /royaljoin <reload|refresh|toggle>
     aliases: [rj]
 permissions:
   royaljoin.admin:
-    description: Reload the RoyalJoin config.
+    description: Use /royaljoin reload and /royaljoin refresh.
     default: op
+  royaljoin.toggle:
+    description: Use /royaljoin toggle, where the server allows it.
+    default: true

@@ -44,6 +44,8 @@ multiple/changed slots, deterministic conflicts, configured permission, whitelis
 transitions, valid reloads plus parse-invalid and semantic-invalid live world-file reloads with direct
 last-good main/world/cooldown retention assertions, empty reloads, death drops and respawn inventories with `keepInventory`
 off and on, and command dispatch/rate limiting from real protocol use-item packets. It also verifies
+pick-block through the server's own packet handler, heads, item models, world patterns, items that
+arrive and leave with a permission, `refresh-seconds`, `/royaljoin toggle`, and
 the lockout message in client chat and two real protocol container clicks on the locked item.
 
 The QA-only `papi-fault` plugin deliberately supplies PlaceholderAPI's binary entry point. The helper

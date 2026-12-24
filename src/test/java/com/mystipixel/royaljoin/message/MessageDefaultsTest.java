@@ -92,7 +92,6 @@ class MessageDefaultsTest {
     @Test
     void bundledDefaultsRenderTheTextTheCommandSentBefore() throws IOException {
         YamlConfiguration shipped = load();
-        assertEquals("&6RoyalJoin &8» &7Usage: &f/" + "rj" + " reload", render(shipped, "usage", "label", "rj"));
         assertEquals("&cYou don't have permission to do that.", render(shipped, "no-permission"));
         assertEquals("&6RoyalJoin &8» &cReload failed; the previous configuration remains active: &f"
                 + "config.yml: bad slot", render(shipped, "reload-failed", "error", "config.yml: bad slot"));

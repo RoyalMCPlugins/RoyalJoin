@@ -28,7 +28,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class HarnessHelperPlugin extends JavaPlugin implements Listener {
   private final Map<String,PermissionAttachment> permissions=new HashMap<>();
   private NamespacedKey key; private int failures, invocations; private String lastPapiArgument=""; private String deathCase; private boolean deathDropsClean,deathKeep;
-  @Override public void onEnable(){key=new NamespacedKey("royaljoin","item-id");getServer().getPluginManager().registerEvents(this,this);getLogger().info("HARNESS READY helper=4.0.0 assertions=full-item-state");}
+  @Override public void onEnable(){key=new NamespacedKey("royaljoin","item-id");getServer().getPluginManager().registerEvents(this,this);Bukkit.createWorld(new WorldCreator("harness_world"));getLogger().info("HARNESS READY helper=4.0.0 assertions=full-item-state");}
   @Override public void onDisable(){permissions.values().forEach(PermissionAttachment::remove);}
   @Override public boolean onCommand(CommandSender sender,Command command,String label,String[] a){
     if(a.length>0&&a[0].equals("invoked")){invoked(sender,a);return true;}
@@ -45,6 +45,8 @@ public final class HarnessHelperPlugin extends JavaPlugin implements Listener {
       case "empty"->empty(p);
       case "protect"->protect(p);
       case "real-protect"->check("protected-container-click-real-protocol",owned(p.getInventory().getItem(8),"menu")&&ownedCount(p)==1,"protocol=real-container-click "+snap(p));
+      case "pick"->pick(p);
+      case "options"->options(p);
       case "death"->death(p,a);
       case "commands"->commands(p,a);
       case "command-check"->commandCheck(a);
@@ -62,6 +64,41 @@ public final class HarnessHelperPlugin extends JavaPlugin implements Listener {
   @EventHandler(priority=EventPriority.MONITOR) public void observeRespawn(PlayerRespawnEvent e){
     if(deathCase==null)return; String n=deathCase; deathCase=null;
     Bukkit.getScheduler().runTaskLater(this,()->check(n,deathDropsClean&&owned(e.getPlayer().getInventory().getItem(8),"menu")&&amount(e.getPlayer(),Material.DIAMOND)==(deathKeep?1:0),"protocol=lifecycle dropsClean="+deathDropsClean+" keep="+deathKeep+" "+snap(e.getPlayer())),2L);
+  }
+  /** Runs the server's own handler for the pick-block packet, which MCC cannot send. */
+  private void pick(Player p)throws Exception{
+    write(configBase());p.getInventory().clear();for(int i=0;i<8;i++)p.getInventory().setItem(i,new ItemStack(Material.STONE,64));reload();
+    p.getInventory().setItem(20,new ItemStack(Material.DIRT,5));p.getInventory().setHeldItemSlot(8);
+    org.bukkit.block.Block target=p.getLocation().getBlock().getRelative(0,3,0);target.setType(Material.DIRT);
+    ClassLoader server=Bukkit.getServer().getClass().getClassLoader();Object handle=p.getClass().getMethod("getHandle").invoke(p);Object connection=handle.getClass().getField("connection").get(handle);
+    Class<?> pos=server.loadClass("net.minecraft.core.BlockPos"),packet=server.loadClass("net.minecraft.network.protocol.game.ServerboundPickItemFromBlockPacket");
+    Object sent=packet.getConstructor(pos,boolean.class).newInstance(pos.getConstructor(int.class,int.class,int.class).newInstance(target.getX(),target.getY(),target.getZ()),false);
+    connection.getClass().getMethod("handlePickItemFromBlock",packet).invoke(connection,sent);target.setType(Material.AIR);
+    boolean picked=false;for(int i=0;i<9;i++){ItemStack s=p.getInventory().getItem(i);if(s!=null&&s.getType()==Material.DIRT)picked=true;}
+    check("pick-block-keeps-locked-slot",owned(p.getInventory().getItem(8),"menu")&&picked&&amount(p,Material.DIRT)==5&&amount(p,Material.STONE)==512,"protocol=server-packet-handler "+snap(p));p.getInventory().clear();p.getInventory().setHeldItemSlot(8);reload();
+  }
+  private void options(Player p){
+    String hash="3b60a1f6d562f52aaebbf1434f1de147933a3affe0e764fa49ea057536623cd3";
+    write("items:\n"+item("own",1,"PLAYER_HEAD","    skull-owner: '%player%'\n    refresh-seconds: 1\n")+item("tex",2,"PLAYER_HEAD","    texture: "+hash+"\n")+item("named",3,"PLAYER_HEAD","    skull-owner: Notch\n")+item("model",4,"PAPER","    item-model: minecraft:diamond\n    worlds: ['har*', 'wor*']\n    world-mode: whitelist\n")+item("rank",5,"EMERALD","    permission: royaljoin.qa.rank\n")+cooldown()+"settings:\n  permission-check-seconds: 1\n  allow-toggle: true\n");
+    p.getInventory().clear();reload();PlayerInventory inv=p.getInventory();
+    var own=(org.bukkit.inventory.meta.SkullMeta)inv.getItem(0).getItemMeta();var tex=(org.bukkit.inventory.meta.SkullMeta)inv.getItem(1).getItemMeta();var named=(org.bukkit.inventory.meta.SkullMeta)inv.getItem(2).getItemMeta();
+    check("head-own-texture-named","RoyalJoinQA".equals(own.getPlayerProfile().getName())&&tex.getPlayerProfile().getTextures().getSkin()!=null&&tex.getPlayerProfile().getTextures().getSkin().toString().endsWith(hash)&&"Notch".equals(named.getPlayerProfile().getName()),snap(p));
+    check("item-model-and-world-pattern",new NamespacedKey("minecraft","diamond").equals(inv.getItem(3).getItemMeta().getItemModel()),snap(p));
+    check("rank-item-absent",countOwned(p,"rank")==0,snap(p));
+    ItemStack stale=inv.getItem(0).clone();ItemMeta m=stale.getItemMeta();m.displayName(Component.text("stale"));stale.setItemMeta(m);inv.setItem(0,stale);
+    PermissionAttachment x=p.addAttachment(this);x.setPermission("royaljoin.qa.rank",true);p.recalculatePermissions();
+    Bukkit.getScheduler().runTaskLater(this,()->{
+      check("refresh-seconds-rewrites-changed-text",!plain(inv.getItem(0).getItemMeta().displayName()).equals("stale"),snap(p));
+      check("rank-item-arrives-by-itself",owned(inv.getItem(4),"rank"),snap(p));x.remove();p.recalculatePermissions();
+      Bukkit.getScheduler().runTaskLater(this,()->{
+        check("rank-item-leaves-by-itself",countOwned(p,"rank")==0,snap(p));
+        p.performCommand("royaljoin toggle");check("toggle-hides",!hasOwned(p),snap(p));p.performCommand("royaljoin toggle");check("toggle-shows",countOwned(p,"own")==1&&countOwned(p,"model")==1,snap(p));
+        for(int i=0;i<36;i++)inv.setItem(i,new ItemStack(Material.STONE,64));reload();boolean none=!hasOwned(p);for(int i=20;i<26;i++)inv.setItem(i,null);
+        Bukkit.getScheduler().runTaskLater(this,()->{
+          check("full-inventory-item-follows-when-room",none&&countOwned(p,"own")==1&&countOwned(p,"tex")==1&&amount(p,Material.STONE)==30*64,snap(p));
+          int before=p.getWorld().getEntitiesByClass(Item.class).size();p.getWorld().dropItem(p.getLocation(),inv.getItem(0).clone());
+          check("copy-never-spawns-on-ground",p.getWorld().getEntitiesByClass(Item.class).size()==before,snap(p));
+          write(configBase());inv.clear();reload();},30L);},30L);},30L);
   }
   private void death(Player p,String[] a){
     boolean keep=a.length>1&&Boolean.parseBoolean(a[1]); p.getWorld().setGameRule(GameRule.KEEP_INVENTORY,keep);
@@ -163,7 +200,7 @@ public final class HarnessHelperPlugin extends JavaPlugin implements Listener {
     m.addEnchant(Enchantment.UNBREAKING,2,true);m.addItemFlags(ItemFlag.HIDE_ENCHANTS);m.setCustomModelData(7301);
     m.getPersistentDataContainer().set(new NamespacedKey(this,"fixture-note"),PersistentDataType.STRING,"unrelated-value-47");i.setItemMeta(m);return i;
   }
-  private void assertConfiguredJoin(Player p){ItemStack i=p.getInventory().getItem(8);ItemMeta m=i==null?null:i.getItemMeta();Set<NamespacedKey> keys=m==null?Set.of():m.getPersistentDataContainer().getKeys();boolean ok=i!=null&&i.getType()==Material.NETHER_STAR&&i.getAmount()==1&&m!=null&&plain(m.displayName()).equals("QA Menu")&&m.lore()!=null&&m.lore().size()==1&&plain(m.lore().get(0)).equals("%player%")&&keys.equals(Set.of(key))&&owned(i,"menu");check("join-configured-full-metadata",ok,"protocol=real-client "+snap(p));}
+  private void assertConfiguredJoin(Player p){ItemStack i=p.getInventory().getItem(8);ItemMeta m=i==null?null:i.getItemMeta();Set<NamespacedKey> keys=m==null?Set.of():m.getPersistentDataContainer().getKeys();boolean ok=i!=null&&i.getType()==Material.NETHER_STAR&&i.getAmount()==1&&m!=null&&plain(m.displayName()).equals("QA Menu")&&m.lore()!=null&&m.lore().size()==1&&plain(m.lore().get(0)).equals("%player%")&&keys.equals(Set.of(key,new NamespacedKey("royalskyblock","keep_across_profiles")))&&owned(i,"menu");check("join-configured-full-metadata",ok,"protocol=real-client "+snap(p));}
   private String plain(net.kyori.adventure.text.Component component){return component==null?"":PlainTextComponentSerializer.plainText().serialize(component);}
   private InventorySnapshot snapshot(Player p){return new InventorySnapshot(p.getInventory().getContents());}
   private record InventorySnapshot(Map<Integer,byte[]> slots){

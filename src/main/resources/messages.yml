@@ -1,8 +1,23 @@
-# RoyalJoin messages (the /royaljoin command). Colour codes use &. Placeholders look like %label%.
+# RoyalJoin messages. Colour codes use & (and &#rrggbb). Placeholders look like %label%.
 # A key missing from this file falls back to the plugin's built-in default.
 # Set a line to "" to hide it. The click cooldown message is in config.yml (cooldown.message).
 
-usage: "&6RoyalJoin &8» &7Usage: &f/%label% reload"
+usage: "&6RoyalJoin &8» &7Usage: &f/%label% reload&7, &f/%label% refresh [player|all]&7, &f/%label% toggle"
 no-permission: "&cYou don't have permission to do that."
 reload-failed: "&6RoyalJoin &8» &cReload failed; the previous configuration remains active: &f%error%"
 reloaded: "&6RoyalJoin &8» &aReloaded &f%items%&a item(s) and refreshed &f%players%&a player(s)."
+refreshed: "&6RoyalJoin &8» &aRefreshed &f%players%&a player(s)."
+refresh-no-room: "&6RoyalJoin &8» &e%players% player(s) have no room in their inventory."
+player-not-found: "&6RoyalJoin &8» &cNo player called &f%player%&c is online."
+players-only: "&cOnly a player can do that."
+
+# /royaljoin toggle (settings.allow-toggle in config.yml).
+toggled-off: "&7Your menu items are now hidden."
+toggled-on: "&aYour menu items are back."
+toggle-disabled: "&cMenu items can't be hidden on this server."
+
+# Sent once when a full inventory leaves no room for an item.
+inventory-full: "&cYour inventory is full. Make some room to get your menu item."
+
+# Clicking an item before its own cooldown-seconds are over.
+item-cooldown: "&cYou can use that again in %seconds%s."
