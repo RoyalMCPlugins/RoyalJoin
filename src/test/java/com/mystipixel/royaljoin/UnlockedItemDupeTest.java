@@ -28,6 +28,7 @@ import org.bukkit.inventory.PlayerInventory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.*;
 // copy somewhere else lets the next apply hand out another one.
 class UnlockedItemDupeTest {
 
+    private static final List<ItemAction> MENU = List.of(ItemAction.command("menu", false));
     private static final int CHEST_SIZE = 27;
     private static final boolean CHEST = false;
     private static final boolean OWN_VIEW = true;
@@ -63,7 +65,7 @@ class UnlockedItemDupeTest {
 
         unlocked = mock(HotbarItem.class);
         when(unlocked.locked()).thenReturn(false);
-        when(unlocked.click()).thenReturn(HotbarItem.ClickType.RIGHT);
+        when(unlocked.actions(HotbarItem.Trigger.RIGHT)).thenReturn(MENU);
         when(plugin.item(world, "menu")).thenReturn(unlocked);
 
         ours = mock(ItemStack.class, "ours");
@@ -223,7 +225,8 @@ class UnlockedItemDupeTest {
 
     @Test
     void theOtherClickCannotPlaceOrUseTheCopy() {
-        when(unlocked.click()).thenReturn(HotbarItem.ClickType.LEFT);
+        when(unlocked.actions(HotbarItem.Trigger.RIGHT)).thenReturn(List.of());
+        when(unlocked.actions(HotbarItem.Trigger.LEFT)).thenReturn(MENU);
         PlayerInteractEvent right = interact(EquipmentSlot.HAND, Action.RIGHT_CLICK_BLOCK);
         listener.onInteract(right);
         verify(right).setUseItemInHand(Event.Result.DENY);

@@ -35,6 +35,9 @@ public final class CooldownTracker {
 
     private final Map<UUID, State> states = new HashMap<>();
 
+    // player -> item id -> when it can be used again; kept through a quit, so rejoining doesn't reset it
+    private final Map<UUID, Map<String, Long>> itemReady = new HashMap<>();
+
     private long betweenUsesMillis = 400;
     private int spamThreshold = 6;
     private long spamWindowMillis = 3000;
@@ -86,6 +89,35 @@ public final class CooldownTracker {
             return 0;
         }
         return Math.max(0, (state.lockedUntil - now + 999) / 1000);
+    }
+
+    /** Seconds until this player can use this item again; 0 means now, and starts its cooldown. */
+    public long checkItem(Player player, String item, int cooldownSeconds) {
+        return checkItem(player.getUniqueId(), item, cooldownSeconds, System.currentTimeMillis());
+    }
+
+    long checkItem(UUID id, String item, int cooldownSeconds, long now) {
+        if (cooldownSeconds <= 0) {
+            return 0;
+        }
+        Map<String, Long> ready = itemReady.computeIfAbsent(id, key -> new HashMap<>());
+        long at = ready.getOrDefault(item, 0L);
+        if (now < at) {
+            return (at - now + 999) / 1000;
+        }
+        ready.put(item, now + cooldownSeconds * 1000L);
+        return 0;
+    }
+
+    void dropExpired() {
+        dropExpired(System.currentTimeMillis());
+    }
+
+    void dropExpired(long now) {
+        itemReady.values().removeIf(ready -> {
+            ready.values().removeIf(at -> at <= now);
+            return ready.isEmpty();
+        });
     }
 
     public void forget(Player player) {

@@ -16,7 +16,9 @@ import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityShootBowEvent;
+import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
@@ -39,7 +41,11 @@ import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 
+import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * Keeps configured items where they belong, and turns a click into a command. World change also fires
@@ -72,7 +78,7 @@ public final class JoinListener implements Listener {
         reapplyNextTick(event.getPlayer());
     }
 
-    private void reapplyNextTick(Player player) {
+    void reapplyNextTick(Player player) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             if (player.isOnline()) {
                 items.apply(player);
@@ -91,10 +97,19 @@ public final class JoinListener implements Listener {
         }
     }
 
+    // a copy that ends up on the ground anyway (another plugin found no room for it) is an extra one
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onItemSpawn(ItemSpawnEvent event) {
+        if (items.isOurs(event.getEntity().getItemStack())) {
+            event.setCancelled(true);
+        }
+    }
+
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         plugin.cooldowns().forget(event.getPlayer());   // keep the tracker bounded
         items.forget(event.getPlayer());
+        lastDrop.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
@@ -192,7 +207,18 @@ public final class JoinListener implements Listener {
     public void onDrop(PlayerDropItemEvent event) {
         if (items.isOurs(event.getItemDrop().getItemStack())) {
             event.setCancelled(true);
+            lastDrop.put(event.getPlayer().getUniqueId(), System.currentTimeMillis());
         }
+    }
+
+    // the drop key also swings the arm, which arrives as a left click in the air
+    private static final long DROP_SWING_MILLIS = 150;
+    private final Map<UUID, Long> lastDrop = new HashMap<>();
+
+    private boolean swingFromDrop(PlayerInteractEvent event) {
+        Long at = lastDrop.get(event.getPlayer().getUniqueId());
+        return at != null && event.getAction().isLeftClick()
+                && System.currentTimeMillis() - at < DROP_SWING_MILLIS;
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
@@ -372,13 +398,13 @@ public final class JoinListener implements Listener {
             return;
         }
         boolean right = event.getAction().isRightClick();
-        boolean left = event.getAction().isLeftClick();
-        boolean matches = switch (item.click()) {
-            case RIGHT -> right;
-            case LEFT -> left;
-            case EITHER -> right || left;
-        };
-        if (!matches) {
+        if (item.openBlocks() && opensBlock(event)) {
+            event.setUseItemInHand(Event.Result.DENY);
+            return;
+        }
+        List<ItemAction> actions = right || event.getAction().isLeftClick()
+                ? item.actions(HotbarItem.Trigger.of(right, player.isSneaking())) : List.of();
+        if (actions.isEmpty()) {
             // Still cancel, so a locked item can't place a block or break one.
             if (item.locked()) {
                 event.setCancelled(true);
@@ -395,6 +421,9 @@ public final class JoinListener implements Listener {
             return;
         }
         event.setCancelled(true);
+        if (swingFromDrop(event)) {
+            return;
+        }
 
         // re-check at click time: a player who just lost the permission still holds the item until the
         // next apply, and it must not keep working (especially an as-console one)
@@ -423,24 +452,65 @@ public final class JoinListener implements Listener {
             return;
         }
 
-        String command = Papi.apply(player,
-                item.command().replace("%player%", player.getName()));
-        boolean handled;
-        if (item.asConsole()) {
-            handled = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command);
-        } else {
-            handled = player.performCommand(command);
+        long wait = plugin.cooldowns().checkItem(player, id, item.cooldownSeconds());
+        if (wait > 0) {
+            plugin.messages().send(player, "item-cooldown", "seconds", String.valueOf(wait));
+            return;
         }
+        for (ItemAction action : actions) {
+            if (!player.isOnline()) {
+                return;                          // an earlier command kicked them or sent them elsewhere
+            }
+            run(player, id, action);
+        }
+    }
+
+    private void run(Player player, String id, ItemAction action) {
+        if (action.type() == ItemAction.Type.SOUND) {
+            player.playSound(action.sound(), net.kyori.adventure.sound.Sound.Emitter.self());
+            return;
+        }
+        String text = Papi.apply(player, action.text().replace("%player%", player.getName()));
+        if (action.type() == ItemAction.Type.MESSAGE) {
+            player.sendMessage(Text.chat(text));
+            return;
+        }
+        boolean handled = action.type() == ItemAction.Type.CONSOLE_COMMAND
+                ? Bukkit.dispatchCommand(Bukkit.getConsoleSender(), text)
+                : player.performCommand(text);
         if (plugin.debug()) {
-            plugin.getLogger().info("[debug] ran '/" + command + "' for " + player.getName()
+            plugin.getLogger().info("[debug] ran '/" + text + "' for " + player.getName()
                     + " -> " + (handled ? "handled" : "NOT handled (unknown command or no permission)"));
-        } else if (!handled && plugin.firstUnhandled(id)) {
-            // once per item until the next reload: a fresh install's /menu that nothing registers would
+        } else if (!handled && plugin.firstUnhandled(id + " " + action.text())) {
+            // once per command until the next reload: a fresh install's /menu that nothing registers would
             // otherwise look like an item that does nothing
-            plugin.getLogger().warning("Item '" + id + "' ran '/" + command + "' for " + player.getName()
+            plugin.getLogger().warning("Item '" + id + "' ran '/" + text + "' for " + player.getName()
                     + ", but it did not succeed: no plugin provides it, the player may not use it, or it"
                     + " answered with its usage. Check the command by running it as that player.");
         }
+    }
+
+    private static final java.util.Set<String> OPENABLE = java.util.Set.of("BARREL", "CRAFTING_TABLE", "FURNACE",
+            "BLAST_FURNACE", "SMOKER", "ENCHANTING_TABLE", "BREWING_STAND", "HOPPER", "DISPENSER", "DROPPER",
+            "CRAFTER", "BEACON", "LOOM", "STONECUTTER", "GRINDSTONE", "SMITHING_TABLE", "CARTOGRAPHY_TABLE",
+            "LEVER", "BELL");
+
+    // a sneaking player never opens a block, and one a protection plugin already refused stays shut
+    private static boolean opensBlock(PlayerInteractEvent event) {
+        return event.getAction() == Action.RIGHT_CLICK_BLOCK && event.getClickedBlock() != null
+                && !event.getPlayer().isSneaking()
+                && event.useInteractedBlock() != Event.Result.DENY
+                && isOpenable(event.getClickedBlock().getType());
+    }
+
+    static boolean isOpenable(org.bukkit.Material type) {
+        String name = type.name();
+        if (name.startsWith("IRON_")) {
+            return false;                        // iron doors and trapdoors need redstone
+        }
+        return OPENABLE.contains(name) || name.endsWith("CHEST") || name.endsWith("SHULKER_BOX")
+                || name.endsWith("ANVIL") || name.endsWith("_BUTTON") || name.endsWith("_DOOR")
+                || name.endsWith("_TRAPDOOR") || name.endsWith("_FENCE_GATE") || name.endsWith("_BED");
     }
 
     // blocks a right-click puts any held item into; by name, so names a server version lacks are skipped

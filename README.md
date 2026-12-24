@@ -62,11 +62,42 @@ items:
     locked: true              # true pins it to its slot; false lets players move it within their inventory
     glow: false
     priority: 0               # only matters when two items share a slot; higher wins
+    open-blocks: false        # true: right-clicking a chest or door opens it instead of running the command
+    cooldown-seconds: 0       # time between two uses of this item, on top of the rate limit
+    refresh-seconds: 0        # how often to update placeholders in name and lore; 0 = only when applied
 ```
 
 Names and lore take `&` colour codes and `&#rrggbb` hex colours.
 
 Add more entries under `items:` for more items.
+
+#### Several actions, or one per click
+
+```yaml
+    clicks:
+      right: ["menu"]
+      left:
+        - "[sound] minecraft:ui.button.click 1 1.2"
+        - "[message] &7Opening your profile..."
+        - "profile"
+      shift-right: ["[console] kit give %player% daily"]
+```
+
+`right`, `left`, `shift-right` and `shift-left` each take one line or a list, run in order. A line is a
+command (run as `as-console` says) unless it starts with `[player]`, `[console]`, `[message]` or
+`[sound]`. A shift click without its own entry does the same as the plain one. `command` and `click`
+still work, alone or together with `clicks`; where both set the same click, `clicks` wins.
+
+#### Heads and item models
+
+```yaml
+    material: PLAYER_HEAD
+    skull-owner: "%player%"   # each player sees their own head; a fixed name works too
+```
+
+For a custom head use `texture:` with the base64 value or the `textures.minecraft.net` address that head
+sites give. `item-model: "namespace:path"` shows any item model from your resource pack or from vanilla,
+on any material. `custom-model-data` still works.
 
 ### Per-world items — `worlds/<world>.yml`
 
@@ -95,8 +126,18 @@ Two ways to scope an item, worth choosing deliberately:
 - **`worlds:` on an item in `config.yml`** — one shared item, hidden in (or limited to) named worlds
 - **`worlds/<world>.yml`** — a whole different set for that world
 
-Worlds are matched by exact name. There's no pattern matching, so a world whose name isn't known ahead
-of time — one generated per player, for example — always uses the `config.yml` items.
+`*` stands for any text in a world name, so worlds that don't exist yet can be covered. In an item's
+`worlds:` list, `island_*` matches every world whose name starts with `island_`. A world file can list the
+worlds it is for instead of being named after one:
+
+```yaml
+# worlds/islands.yml
+worlds: ["island_*"]
+inherit-default: false
+items: ...
+```
+
+If several files fit a world, an exact name beats a pattern, then the first file by name wins.
 
 ### Rate limiting
 
@@ -122,7 +163,9 @@ the last `spam-window-ms`.
 ## Commands
 
 ```text
-/royaljoin reload     Reload config and per-world files, and refresh everyone online
+/royaljoin reload                 Reload config and per-world files, and refresh everyone online
+/royaljoin refresh [player|all]   Hand out the items again and update their placeholders
+/royaljoin toggle                 Hide or show your own items (needs settings.allow-toggle: true)
 ```
 
 The command's own output is in `messages.yml`. A line missing from your copy uses the plugin's built-in default.
@@ -132,7 +175,8 @@ Alias: `/rj`.
 ## Permissions
 
 ```text
-royaljoin.admin   default: op   /royaljoin reload
+royaljoin.admin    default: op         /royaljoin reload, /royaljoin refresh
+royaljoin.toggle   default: everyone   /royaljoin toggle, where allow-toggle is on
 ```
 
 ---
@@ -146,7 +190,7 @@ inventory remains unchanged, including the old tagged items. This rollback behav
 with a full inventory and a metadata-rich old tagged item; still test representative inventories on
 a staging server and keep backups.
 
-**Items are re-applied on join, respawn and world change.** When planning a re-apply, RoyalJoin removes
+**Items are re-applied on join, respawn, world change and RoyalSkyblock profile switch.** When planning a re-apply, RoyalJoin removes
 its old items from the proposed result, wherever they ended up. The live inventory is replaced only
 after the whole plan succeeds. So duplicates can't accumulate, and changing a slot in config doesn't
 leave the old copy behind. World change matters more than it looks: it's also what fires when another
@@ -176,8 +220,15 @@ log. If `config.yml` itself can't be read, no items are active until it is fixed
 configuration that was running.
 
 **A full inventory delays the item.** If ordinary items fill the inventory and one sits in the
-item's slot, there is nowhere to move it, so the refresh is skipped and the log says so once. The
-player gets the item at the next join, respawn or world change once there is room.
+item's slot, there is nowhere to move it, so the refresh is skipped, and the player and the log are told
+once. The item follows within seconds of there being room.
+
+**A new rank's item appears within seconds.** Every `settings.permission-check-seconds` (default 5, 0 for
+off) RoyalJoin compares the items a player should have with those it last gave, and refreshes on a
+difference. It doesn't look at the inventory, so an arena plugin that empties it is left alone.
+
+**Placeholders are updated when the item is applied**, or every `refresh-seconds` where an item sets it.
+PlaceholderAPI runs on the main thread, so avoid very short intervals with slow placeholders.
 
 **Pick-block (middle click) never moves a locked item.** If the picked block would land in its slot,
 it goes to another hotbar slot instead.
@@ -220,7 +271,9 @@ profile:
   externally-managed-hotbar-slots: []
 ```
 
-RoyalJoin already removes its old copies by tag on every refresh, so it needs no slot excluded.
+RoyalJoin marks its items as belonging to the player, so RoyalSkyblock versions that know the mark
+(`royalskyblock:keep_across_profiles`) never save them into a profile. With older versions RoyalJoin
+removes its old copies by tag on the next refresh. Either way no slot needs excluding.
 Excluding slot 9 is not recommended: RoyalSkyblock goes by slot number, so whatever ordinary item sits
 in that slot (after a player moves an unlocked menu item, or in a world where the item doesn't apply)
 is left out of the profile save and carried to the next profile, an Ironman one included.

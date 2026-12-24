@@ -7,6 +7,11 @@
 #         (a shared menu item everywhere, plus something extra here)
 inherit-default: false
 
+# Use this file for the worlds listed here instead of the one it is named after.
+# * stands for any text, so "island_*" covers islands made later too.
+#worlds:
+#  - "island_*"
+
 items:
 
   # Same options as config.yml. See there for the full list.
