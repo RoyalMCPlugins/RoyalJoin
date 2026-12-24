@@ -171,8 +171,8 @@ other slot is still filled as usual. A warning at load names the pair. This is h
 the normal one: put both in the same slot and give the VIP one the permission and `priority: 1`.
 
 **A mistake in the config at startup skips only what it breaks.** A broken item is left out, a world
-file that can't be read falls back to `config.yml`, and a bad setting uses its default, each with a
-line in the log. `/royaljoin reload` is stricter: if anything is wrong it changes nothing and keeps the
+whose file can't be read gets no items, and a bad setting uses its default, each with a line in the
+log. If `config.yml` itself can't be read, no items are active until it is fixed and reloaded. `/royaljoin reload` is stricter: if anything is wrong it changes nothing and keeps the
 configuration that was running.
 
 **A full inventory delays the item.** If ordinary items fill the inventory and one sits in the
@@ -184,7 +184,7 @@ it goes to another hotbar slot instead.
 
 **Animals, piglins, blocks and bows can't take the item.** Right-clicking an animal, a piglin, an
 item frame or an allay with it does nothing, and a bow won't fire it. Players, villagers, NPCs, boats
-and minecarts still respond as usual. A material nothing reacts to (the default nether star, a
+and minecarts still respond as usual, and so do mounts unless the item is something they eat or wear. A material nothing reacts to (the default nether star, a
 compass, a clock) is still the safest choice.
 
 **A command that nothing handles is logged.** The first time an item's command goes unhandled after

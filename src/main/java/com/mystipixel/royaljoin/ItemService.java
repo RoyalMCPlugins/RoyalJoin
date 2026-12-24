@@ -48,6 +48,9 @@ public final class ItemService {
      * of ours they shouldn't. Idempotent, so it never creates duplicates.
      */
     public void apply(Player player) {
+        if (!plugin.configured()) {
+            return;
+        }
         PlayerInventory inv = player.getInventory();
         // config order, so a shared slot resolves the same way every time
         Map<String, HotbarItem> wanted = new LinkedHashMap<>();

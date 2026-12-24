@@ -48,6 +48,7 @@ public final class RoyalJoinPlugin extends JavaPlugin {
 
     private ActiveConfig active = new ActiveConfig(Map.of(), Map.of(), Map.of(),
             400, 6, 3000, 5, "", false);
+    private boolean configured;
     private ItemService itemService;
     private final CooldownTracker cooldowns = new CooldownTracker();
 
@@ -58,7 +59,8 @@ public final class RoyalJoinPlugin extends JavaPlugin {
         // at startup there is no last-good config to keep, so a mistake skips only what it breaks
         ReloadResult initial = loadItems(true);
         if (!initial.success()) {
-            getLogger().severe("RoyalJoin configuration was not activated: " + initial.error());
+            getLogger().severe("No items are active until this is fixed and /royaljoin reload is run: "
+                    + initial.error());
         }
 
         getServer().getPluginManager().registerEvents(new JoinListener(this, itemService), this);
@@ -118,6 +120,7 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                 }
             }
             active = candidate;
+            configured = true;
             unhandledWarned.clear();
             cooldowns.configure(candidate.betweenUsesMillis(), candidate.spamThreshold(),
                     candidate.spamWindowMillis(), candidate.lockoutSeconds());
@@ -130,7 +133,9 @@ public final class RoyalJoinPlugin extends JavaPlugin {
             }
             return new ReloadResult(true, null);
         } catch (ConfigException e) {
-            getLogger().warning("Reload rejected; keeping the last-good configuration: " + e.getMessage());
+            if (!skipInvalid) {
+                getLogger().warning("Reload rejected; keeping the last-good configuration: " + e.getMessage());
+            }
             return new ReloadResult(false, e.getMessage());
         }
     }
@@ -199,9 +204,12 @@ public final class RoyalJoinPlugin extends JavaPlugin {
                     perWorld.put(world, immutableOrdered(loaded));
                     inheritsDefault.put(world, inherit);
                 } catch (ConfigException e) {
-                    // a world whose file can't be read falls back to config.yml, like a world with no file
                     if (skipped == null) throw e;
                     skipped.add(e.getMessage());
+                    // no items there rather than config.yml's: the file may exist to keep those out
+                    if (perWorld.putIfAbsent(world, Map.of()) == null) {
+                        inheritsDefault.put(world, false);
+                    }
                 }
             }
         }
@@ -335,6 +343,11 @@ public final class RoyalJoinPlugin extends JavaPlugin {
 
     public int itemCount() {
         return active.defaults().size() + active.perWorld().values().stream().mapToInt(Map::size).sum();
+    }
+
+    /** False until a configuration has loaded; before that nobody's items may be added or taken away. */
+    boolean configured() {
+        return configured;
     }
 
     public boolean debug() {

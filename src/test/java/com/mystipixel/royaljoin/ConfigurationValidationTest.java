@@ -101,7 +101,8 @@ class ConfigurationValidationTest {
         write("worlds/hub.yml", "inherit-default: true\nitems: {}\n");
         java.util.List<String> skipped = new java.util.ArrayList<>();
         RoyalJoinPlugin.ActiveConfig config = RoyalJoinPlugin.loadCandidate(data.toFile(), skipped);
-        assertFalse(config.perWorld().containsKey("farm"));
+        assertTrue(config.perWorld().get("farm").isEmpty(), "no items, not config.yml's");
+        assertFalse(config.inheritsDefault().get("farm"));
         assertTrue(config.perWorld().containsKey("hub"));
         assertTrue(config.inheritsDefault().get("hub"));
         assertEquals(1, skipped.size());
