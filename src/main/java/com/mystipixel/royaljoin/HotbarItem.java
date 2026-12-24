@@ -49,11 +49,12 @@ public final class HotbarItem {
     private final ClickType click;
     private final boolean glow;
     private final int customModelData;   // -1 = none
+    private final int priority;          // decides which item gets a slot two of them want
 
     private HotbarItem(String id, int slot, Material material, String name, List<String> lore, String command,
                        boolean asConsole, String permission, List<String> worlds, boolean whitelist,
                        boolean locked, ClickType click, boolean glow,
-                       int customModelData) {
+                       int customModelData, int priority) {
         this.id = id;
         this.slot = slot;
         this.material = material;
@@ -68,6 +69,7 @@ public final class HotbarItem {
         this.click = click;
         this.glow = glow;
         this.customModelData = customModelData;
+        this.priority = priority;
     }
 
     public static HotbarItem load(String id, ConfigurationSection sec) throws ConfigException {
@@ -100,7 +102,8 @@ public final class HotbarItem {
                 booleanValue(sec, "locked", true, id),
                 ClickType.parse(stringValue(sec, "click", "right", id), id),
                 booleanValue(sec, "glow", false, id),
-                intValue(sec, "custom-model-data", -1, id));
+                intValue(sec, "custom-model-data", -1, id),
+                intValue(sec, "priority", 0, id));
     }
 
     /** Build the item for this player. Placeholders in name and lore are as fresh as the last apply. */
@@ -148,6 +151,7 @@ public final class HotbarItem {
     public boolean asConsole() { return asConsole; }
     public boolean locked() { return locked; }
     public ClickType click() { return click; }
+    public int priority() { return priority; }
     boolean whitelist() { return whitelist; }
 
     static String normalizeCommand(String raw, String id) throws ConfigException {

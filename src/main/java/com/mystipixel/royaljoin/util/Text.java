@@ -4,10 +4,14 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 
-/** Legacy '&' colour strings to Adventure components. */
+/** Legacy '&' colour strings to Adventure components, with {@code &#rrggbb} hex colours. */
 public final class Text {
 
-    private static final LegacyComponentSerializer AMP = LegacyComponentSerializer.legacyAmpersand();
+    private static final LegacyComponentSerializer AMP = LegacyComponentSerializer.builder()
+            .character('&')
+            .hexCharacter('#')
+            .hexColors()
+            .build();
 
     private Text() {
     }

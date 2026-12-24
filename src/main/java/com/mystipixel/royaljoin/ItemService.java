@@ -48,6 +48,9 @@ public final class ItemService {
      * of ours they shouldn't. Idempotent, so it never creates duplicates.
      */
     public void apply(Player player) {
+        if (!plugin.configured()) {
+            return;
+        }
         PlayerInventory inv = player.getInventory();
         // config order, so a shared slot resolves the same way every time
         Map<String, HotbarItem> wanted = new LinkedHashMap<>();
@@ -57,25 +60,46 @@ public final class ItemService {
             }
         }
 
-        Set<Integer> reserved = new HashSet<>();
+        Map<Integer, HotbarItem> winners = winnersBySlot(wanted.values());
+        Set<Integer> reserved = new HashSet<>(winners.keySet());
         Map<Integer, ItemStack> replacements = new LinkedHashMap<>();
-        for (HotbarItem item : wanted.values()) {
-            if (!reserved.add(item.slot())) {
-                plugin.getLogger().warning("Cannot refresh inventory for " + player.getName()
-                        + ": multiple effective RoyalJoin items target slot " + (item.slot() + 1) + ".");
-                return;
-            }
-            replacements.put(item.slot(), item.build(key, player));
-        }
+        winners.forEach((slot, item) -> replacements.put(slot, item.build(key, player)));
 
         int storageSize = inv.getStorageContents().length;
         ItemStack[] candidate = plan(inv.getContents(), storageSize, reserved, this::isOurs, replacements);
         if (candidate == null) {
-            plugin.getLogger().fine("Inventory full for " + player.getName()
-                    + "; retaining their complete inventory rather than partially refreshing it.");
+            if (fullInventoryWarned.add(player.getUniqueId())) {
+                plugin.getLogger().warning(player.getName() + "'s inventory is too full to make room in the"
+                        + " RoyalJoin slot(s), so their items were not given. They get them once there is room"
+                        + " and they rejoin, respawn or change world.");
+            }
             return;
         }
+        fullInventoryWarned.remove(player.getUniqueId());
         inv.setContents(candidate);
+    }
+
+    // once per player until a refresh works or they leave, or every world change would log it again
+    private final Set<java.util.UUID> fullInventoryWarned = new HashSet<>();
+
+    public void forget(Player player) {
+        fullInventoryWarned.remove(player.getUniqueId());
+    }
+
+    /**
+     * One item per slot. When several apply to the same slot, the highest {@code priority} wins, and on a
+     * tie the one listed later wins: a world file's items come after config.yml's, and a permission item
+     * is usually written after the item everyone gets. The others are simply not given.
+     */
+    static Map<Integer, HotbarItem> winnersBySlot(Iterable<HotbarItem> items) {
+        Map<Integer, HotbarItem> winners = new LinkedHashMap<>();
+        for (HotbarItem item : items) {
+            HotbarItem current = winners.get(item.slot());
+            if (current == null || item.priority() >= current.priority()) {
+                winners.put(item.slot(), item);
+            }
+        }
+        return winners;
     }
 
     static ItemStack[] plan(ItemStack[] original, int storageSize, Set<Integer> reserved,

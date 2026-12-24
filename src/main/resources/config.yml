@@ -11,6 +11,11 @@ items:
     # Hotbar position, 1-9 left to right. 9 is the far-right slot.
     slot: 9
 
+    # Only needed when two items share a slot (say, a VIP menu that replaces the
+    # normal one). A player who qualifies for both gets the higher priority; on a
+    # tie, the item listed later (a world file's items come after these).
+    #priority: 0
+
     # Any Minecraft item id.
     material: NETHER_STAR
 
