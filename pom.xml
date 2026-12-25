@@ -27,9 +27,19 @@
             <id>placeholderapi</id>
             <url>https://repo.extendedclip.com/content/repositories/placeholderapi/</url>
         </repository>
+        <repository>
+            <id>royal-common</id>
+            <url>https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven</url>
+        </repository>
     </repositories>
 
     <dependencies>
+        <!-- Shared code for the Royal plugins; shaded and relocated into the jar. -->
+        <dependency>
+            <groupId>com.github.joogiebear</groupId>
+            <artifactId>royal-common</artifactId>
+            <version>2026.52.1</version>
+        </dependency>
         <dependency>
             <groupId>io.papermc.paper</groupId>
             <artifactId>paper-api</artifactId>
@@ -120,6 +130,10 @@
                             <!-- bStats requires its classes to be relocated, so several plugins on the
                                  same server can't clash over one copy of the metrics classes. -->
                             <relocations>
+                                <relocation>
+                                    <pattern>com.mystipixel.royalcommon</pattern>
+                                    <shadedPattern>com.mystipixel.royaljoin.libs.royalcommon</shadedPattern>
+                                </relocation>
                                 <relocation>
                                     <pattern>org.bstats</pattern>
                                     <shadedPattern>com.mystipixel.royaljoin.libs.bstats</shadedPattern>

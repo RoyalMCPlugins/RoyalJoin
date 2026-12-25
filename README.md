@@ -71,6 +71,10 @@ Names and lore take `&` colour codes and `&#rrggbb` hex colours.
 
 Add more entries under `items:` for more items.
 
+New settings are added to `config.yml` at startup after an update, with their comments. Your own lines are not changed,
+and the file from before is kept next to it as `config.yml.bak-<date>`. Nothing is
+ever added under `items:`.
+
 #### Several actions, or one per click
 
 ```yaml
