@@ -1,3 +1,10 @@
+## 2026.52.1 - 2026-12-25
+
+### Before you update
+- New settings are now added to your `config.yml` at startup, with their comments. Your own lines are not changed, and the old file is kept as `config.yml.bak-<date>`.
+- Nothing is ever added under `items`. Items you removed stay away.
+- There are no other changes for players in this version.
+
 ## 2026.52.0 - 2026-12-24
 
 ### Before you update
