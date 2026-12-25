@@ -1,5 +1,8 @@
 package com.mystipixel.royaljoin;
 
+import com.mystipixel.royalcommon.config.MissingKeys;
+import com.mystipixel.royalcommon.config.ConfigFile;
+import com.mystipixel.royalcommon.config.BadYamlException;
 import com.mystipixel.royaljoin.command.RoyalJoinCommand;
 import com.mystipixel.royaljoin.message.MessageManager;
 import org.bstats.bukkit.Metrics;
@@ -87,6 +90,7 @@ public final class RoyalJoinPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        addNewSettings();
         this.messages = new MessageManager(this);
         this.itemService = new ItemService(this);
         // at startup there is no last-good config to keep, so a mistake skips only what it breaks
@@ -114,6 +118,17 @@ public final class RoyalJoinPlugin extends JavaPlugin {
 
         setupMetrics();
         getLogger().info("RoyalJoin enabled: " + itemCount() + " item(s) configured.");
+    }
+
+    // the items are the server's own, also when it removed them all
+    private void addNewSettings() {
+        ConfigFile file = ConfigFile.of(this, "config.yml").build();
+        try {
+            file.load();
+        } catch (BadYamlException broken) {
+            return;     // loadItems() says what is wrong with it
+        }
+        MissingKeys.in(file).leaveOut("items").applyAndLog();
     }
 
     // opting out is done globally in plugins/bStats/config.yml
